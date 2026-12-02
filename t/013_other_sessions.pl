@@ -210,6 +210,35 @@ like(
 	"the refusal names the prepared transaction");
 $node->safe_psql('postgres', "ROLLBACK PREPARED 'lolor_prepared'");
 
+# A large object call inside an EXCEPTION block that rolls back keeps the
+# switch lock until the whole transaction ends.  PL/pgSQL reuses the
+# expression for the rest of the transaction without checking it again, so
+# a switch must not commit in between.
+
+$user->query_safe("BEGIN");
+$user->query_safe(
+	q{DO $$
+BEGIN
+  BEGIN
+    PERFORM lo_from_bytea(0, 'in a rolled back block');
+    RAISE EXCEPTION 'roll back the block';
+  EXCEPTION WHEN raise_exception THEN
+    NULL;
+  END;
+END $$});
+my $user_pid = $user->query_safe("SELECT pg_backend_pid()");
+is( $node->safe_psql(
+		'postgres', qq(
+		SELECT count(*) FROM pg_locks
+		 WHERE locktype = 'object'
+		   AND classid = 'pg_proc'::regclass
+		   AND objid = 'pg_catalog.lo_open_orig(oid,int4)'::regprocedure
+		   AND mode = 'AccessShareLock' AND granted
+		   AND pid = $user_pid)),
+	'1',
+	"the switch lock outlives the rolled back block");
+$user->query_safe("ROLLBACK");
+
 $user->quit;
 $manager->quit;
 $node->stop;
