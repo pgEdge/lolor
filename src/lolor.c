@@ -47,6 +47,7 @@
 #include "utils/inval.h"
 #include "utils/guc.h"
 #include "utils/rel.h"
+#include "utils/resowner.h"
 #include "utils/lsyscache.h"
 #include "utils/syscache.h"
 
@@ -746,6 +747,15 @@ lolor_try_lock_switch_exclusive(void)
  *
  *	The switch lock comes first.  Taking it reads pending invalidations, so
  *	the name looked up after it is the committed one.
+ *
+ *	The lock belongs to the top-level transaction, not to the current
+ *	subtransaction.  For a native function this check runs when an
+ *	expression is set up, not on every call, and PL/pgSQL keeps a simple
+ *	expression for the whole transaction.  If the lock went with a
+ *	subtransaction that rolled back, such as an EXCEPTION block, a switch
+ *	could commit in between and later calls through that expression would
+ *	reach the old function unchecked.  Held to the end of the transaction,
+ *	the lock makes the switch wait instead.
  */
 static void
 lolor_check_stale_function(Oid funcid, bool native)
@@ -753,8 +763,18 @@ lolor_check_stale_function(Oid funcid, bool native)
 	HeapTuple	tup;
 	char	   *name;
 	bool		stale;
+	ResourceOwner save_owner = CurrentResourceOwner;
 
-	lolor_lock_switch(AccessShareLock);
+	CurrentResourceOwner = TopTransactionResourceOwner;
+	PG_TRY();
+	{
+		lolor_lock_switch(AccessShareLock);
+	}
+	PG_FINALLY();
+	{
+		CurrentResourceOwner = save_owner;
+	}
+	PG_END_TRY();
 
 	tup = SearchSysCache1(PROCOID, ObjectIdGetDatum(funcid));
 	if (!HeapTupleIsValid(tup))
@@ -766,7 +786,7 @@ lolor_check_stale_function(Oid funcid, bool native)
 	if (native)
 		stale = pg_str_endswith(name, "_orig");
 	else
-		stale = strncmp(name, "lolor_", strlen("lolor_")) == 0;
+		stale = strncmp(name, "lolor_", sizeof("lolor_") - 1) == 0;
 
 	if (stale)
 		ereport(ERROR,
