@@ -323,6 +323,12 @@ WHERE dbid = (SELECT oid FROM pg_catalog.pg_database
  * AccessExclusiveLock on the database before counting: a session that is
  * connecting either shows up in the count or waits until the caller's
  * transaction ends.
+ *
+ * A superuser can set lolor.allow_other_sessions to skip the count, for
+ * connections that never use large objects, such as an HA manager's.  Large
+ * object calls take a lock that this check takes exclusively, so the switch
+ * waits for transactions using large objects, and every call checks that
+ * the function it reached is still the one in use.
  */
 CREATE FUNCTION lolor._require_no_other_sessions(what text)
 RETURNS void
@@ -424,7 +430,8 @@ BEGIN
 
   -- Renaming changes which OID owns the name lo_open, and libpq caches the
   -- large object fastpath OIDs per connection: sessions that touched a large
-  -- object before this call keep using the previous implementation.
+  -- object before this call still reach the previous implementation, and
+  -- lolor refuses those calls until they reconnect.
   RAISE NOTICE 'lolor: reconnect existing client sessions; they cache large object function OIDs';
 
   RETURN true;
@@ -499,7 +506,8 @@ BEGIN
 
   -- Renaming changes which OID owns the name lo_open, and libpq caches the
   -- large object fastpath OIDs per connection: sessions that touched a large
-  -- object before this call keep using the previous implementation.
+  -- object before this call still reach the previous implementation, and
+  -- lolor refuses those calls until they reconnect.
   RAISE NOTICE 'lolor: reconnect existing client sessions; they cache large object function OIDs';
 
   RETURN true;

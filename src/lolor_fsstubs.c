@@ -147,6 +147,8 @@ lolor_lo_open(PG_FUNCTION_ARGS)
 	LargeObjectDesc *lobjDesc;
 	int			fd;
 
+	lolor_check_current_call(fcinfo);
+
 #if FSDB
 	elog(DEBUG4, "lo_open(%u,%d)", lobjId, mode);
 #endif
@@ -182,6 +184,8 @@ Datum
 lolor_lo_close(PG_FUNCTION_ARGS)
 {
 	int32		fd = PG_GETARG_INT32(0);
+
+	lolor_check_current_call(fcinfo);
 
 	if (fd < 0 || fd >= cookies_size || cookies[fd] == NULL)
 		ereport(ERROR,
@@ -266,6 +270,8 @@ lolor_lo_lseek(PG_FUNCTION_ARGS)
 	int32		whence = PG_GETARG_INT32(2);
 	int64		status;
 
+	lolor_check_current_call(fcinfo);
+
 	if (fd < 0 || fd >= cookies_size || cookies[fd] == NULL)
 		ereport(ERROR,
 				(errcode(ERRCODE_UNDEFINED_OBJECT),
@@ -291,6 +297,8 @@ lolor_lo_lseek64(PG_FUNCTION_ARGS)
 	int32		whence = PG_GETARG_INT32(2);
 	int64		status;
 
+	lolor_check_current_call(fcinfo);
+
 	if (fd < 0 || fd >= cookies_size || cookies[fd] == NULL)
 		ereport(ERROR,
 				(errcode(ERRCODE_UNDEFINED_OBJECT),
@@ -306,6 +314,8 @@ lolor_lo_creat(PG_FUNCTION_ARGS)
 {
 	Oid			lobjId;
 
+	lolor_check_current_call(fcinfo);
+
 	PreventCommandIfReadOnly("lo_creat()");
 
 	lo_cleanup_needed = true;
@@ -318,6 +328,8 @@ Datum
 lolor_lo_create(PG_FUNCTION_ARGS)
 {
 	Oid			lobjId = PG_GETARG_OID(0);
+
+	lolor_check_current_call(fcinfo);
 
 	PreventCommandIfReadOnly("lo_create()");
 
@@ -332,6 +344,8 @@ lolor_lo_tell(PG_FUNCTION_ARGS)
 {
 	int32		fd = PG_GETARG_INT32(0);
 	int64		offset;
+
+	lolor_check_current_call(fcinfo);
 
 	if (fd < 0 || fd >= cookies_size || cookies[fd] == NULL)
 		ereport(ERROR,
@@ -356,6 +370,8 @@ lolor_lo_tell64(PG_FUNCTION_ARGS)
 	int32		fd = PG_GETARG_INT32(0);
 	int64		offset;
 
+	lolor_check_current_call(fcinfo);
+
 	if (fd < 0 || fd >= cookies_size || cookies[fd] == NULL)
 		ereport(ERROR,
 				(errcode(ERRCODE_UNDEFINED_OBJECT),
@@ -370,6 +386,8 @@ Datum
 lolor_lo_unlink(PG_FUNCTION_ARGS)
 {
 	Oid			lobjId = PG_GETARG_OID(0);
+
+	lolor_check_current_call(fcinfo);
 
 	PreventCommandIfReadOnly("lo_unlink()");
 
@@ -418,6 +436,8 @@ lolor_loread(PG_FUNCTION_ARGS)
 	bytea	   *retval;
 	int			totalread;
 
+	lolor_check_current_call(fcinfo);
+
 	if (len < 0)
 		len = 0;
 
@@ -435,6 +455,8 @@ lolor_lowrite(PG_FUNCTION_ARGS)
 	bytea	   *wbuf = PG_GETARG_BYTEA_PP(1);
 	int			bytestowrite;
 	int			totalwritten;
+
+	lolor_check_current_call(fcinfo);
 
 	PreventCommandIfReadOnly("lowrite()");
 
@@ -456,6 +478,8 @@ lolor_lo_import(PG_FUNCTION_ARGS)
 {
 	text	   *filename = PG_GETARG_TEXT_PP(0);
 
+	lolor_check_current_call(fcinfo);
+
 	PG_RETURN_OID(lo_import_internal(filename, InvalidOid));
 }
 
@@ -468,6 +492,8 @@ lolor_lo_import_with_oid(PG_FUNCTION_ARGS)
 {
 	text	   *filename = PG_GETARG_TEXT_PP(0);
 	Oid			oid = PG_GETARG_OID(1);
+
+	lolor_check_current_call(fcinfo);
 
 	PG_RETURN_OID(lo_import_internal(filename, oid));
 }
@@ -546,6 +572,8 @@ lolor_lo_export(PG_FUNCTION_ARGS)
 	char		fnamebuf[MAXPGPATH];
 	LargeObjectDesc *lobj;
 	mode_t		oumask;
+
+	lolor_check_current_call(fcinfo);
 
 	/*
 	 * open the inversion object (no need to test for failure)
@@ -633,6 +661,8 @@ lolor_lo_truncate(PG_FUNCTION_ARGS)
 	int32		fd = PG_GETARG_INT32(0);
 	int32		len = PG_GETARG_INT32(1);
 
+	lolor_check_current_call(fcinfo);
+
 	PreventCommandIfReadOnly("lo_truncate()");
 
 	lo_truncate_internal(fd, len);
@@ -644,6 +674,8 @@ lolor_lo_truncate64(PG_FUNCTION_ARGS)
 {
 	int32		fd = PG_GETARG_INT32(0);
 	int64		len = PG_GETARG_INT64(1);
+
+	lolor_check_current_call(fcinfo);
 
 	PreventCommandIfReadOnly("lo_truncate64()");
 
@@ -851,6 +883,8 @@ lolor_lo_get(PG_FUNCTION_ARGS)
 	Oid			loOid = PG_GETARG_OID(0);
 	bytea	   *result;
 
+	lolor_check_current_call(fcinfo);
+
 	result = lo_get_fragment_internal(loOid, 0, -1);
 
 	PG_RETURN_BYTEA_P(result);
@@ -866,6 +900,8 @@ lolor_lo_get_fragment(PG_FUNCTION_ARGS)
 	int64		offset = PG_GETARG_INT64(1);
 	int32		nbytes = PG_GETARG_INT32(2);
 	bytea	   *result;
+
+	lolor_check_current_call(fcinfo);
 
 	if (nbytes < 0)
 		ereport(ERROR,
@@ -887,6 +923,8 @@ lolor_lo_from_bytea(PG_FUNCTION_ARGS)
 	bytea	   *str = PG_GETARG_BYTEA_PP(1);
 	LargeObjectDesc *loDesc;
 	int			written PG_USED_FOR_ASSERTS_ONLY;
+
+	lolor_check_current_call(fcinfo);
 
 	PreventCommandIfReadOnly("lo_from_bytea()");
 
@@ -911,6 +949,8 @@ lolor_lo_put(PG_FUNCTION_ARGS)
 	bytea	   *str = PG_GETARG_BYTEA_PP(2);
 	LargeObjectDesc *loDesc;
 	int			written PG_USED_FOR_ASSERTS_ONLY;
+
+	lolor_check_current_call(fcinfo);
 
 	PreventCommandIfReadOnly("lo_put()");
 

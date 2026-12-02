@@ -333,6 +333,16 @@ This release also contains the following changes:
 - `CREATE EXTENSION lolor` has the same requirements as `lolor.enable()`,
   since the install script renames the native functions the same way.
 - Single-user mode is exempt from the session check.
+- The new superuser setting `lolor.allow_other_sessions` lets
+  `CREATE EXTENSION lolor`, `lolor.enable()`, `lolor.disable()`, the
+  migrations and the drop run while other client sessions are connected,
+  for clusters where an HA manager such as Patroni always keeps a
+  connection open. Only the count is skipped. Every large object call now
+  checks that the function it reached is still the one in use, so a
+  session that used large objects before the switch gets an error and must
+  reconnect, instead of silently using the store that is no longer in use.
+  The calls and the switch also take a lock against each other, so the
+  switch waits for transactions that are using large objects.
 - Test coverage is expanded. New TAP tests cover dump and restore,
   streaming and logical replication, standby promotion, file privileges,
   the drop paths, migration fidelity and locking, cross-node OID

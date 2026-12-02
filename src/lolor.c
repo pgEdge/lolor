@@ -55,6 +55,7 @@ PG_MODULE_MAGIC;
 
 int32 lolor_node_id = 0;
 static bool lolor_allow_unsafe_drop = false;
+static bool lolor_allow_other_sessions = false;
 
 static object_access_hook_type prev_object_access_hook = NULL;
 static ProcessUtility_hook_type prev_ProcessUtility = NULL;
@@ -63,6 +64,10 @@ void	_PG_init(void);
 static void lolor_object_access(ObjectAccessType access, Oid classId,
 								Oid objectId, int subId, void *arg);
 static void lolor_check_sole_session(const char *what);
+static void lolor_check_stale_function(Oid funcid, bool native);
+static void lolor_check_prepared_lo_users(const char *what);
+static bool lolor_try_lock_switch_exclusive(void);
+static bool lolor_is_native_lo_function(Oid funcid);
 static bool lolor_native_functions_parked(void);
 static void lolor_unsafe_restore_native_names(void);
 static void lolor_ProcessUtility(PlannedStmt *pstmt, const char *queryString,
@@ -276,6 +281,16 @@ _PG_init(void)
 							 "Allows dropping lolor while it is enabled or still holds large objects.",
 							 NULL,
 							 &lolor_allow_unsafe_drop,
+							 false,
+							 PGC_SUSET,
+							 0,
+							 NULL, NULL, NULL);
+
+	DefineCustomBoolVariable("lolor.allow_other_sessions",
+							 "Allows CREATE EXTENSION lolor, lolor.enable(), lolor.disable(), the migrations and the drop to run while other sessions are connected.",
+							 "A session that used large objects before the switch gets an error "
+							 "on its next large object call and must reconnect.",
+							 &lolor_allow_other_sessions,
 							 false,
 							 PGC_SUSET,
 							 0,
@@ -509,6 +524,11 @@ lolor_check_version(const char *what)
  *	and keeps it until that entry is visible, so with AccessExclusiveLock
  *	held here a session either shows up in the count or waits until this
  *	transaction ends.  The lock is released at commit or rollback.
+ *
+ *	lolor.allow_other_sessions skips the count, for clusters where a
+ *	management or monitoring connection is always there.  The locks and the
+ *	caller check stay.  A connected session that did use large objects is
+ *	then caught on its next call by lolor_check_stale_function().
  */
 static void
 lolor_check_sole_session(const char *what)
@@ -528,7 +548,41 @@ lolor_check_sole_session(const char *what)
 	if (MyBackendType == B_STANDALONE_BACKEND)
 		return;
 
+	/*
+	 * Make large object calls that arrive from now on wait for this
+	 * transaction; see lolor_lock_switch().  This comes before the database
+	 * lock, so that new connections are not held up while this waits.
+	 *
+	 * If a transaction that used large objects is still open, waiting is
+	 * only useful when the other sessions are allowed: otherwise the count
+	 * below refuses anyway, so refuse now rather than after the wait.  A
+	 * prepared transaction can hold the lock indefinitely, so name that
+	 * case instead of waiting on it.
+	 */
+	if (!lolor_try_lock_switch_exclusive())
+	{
+		lolor_check_prepared_lo_users(what);
+
+		if (!lolor_allow_other_sessions)
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_IN_USE),
+					 errmsg("cannot %s while other sessions are using large objects",
+							what),
+					 errhint("Wait for their transactions to end, or disconnect them first.")));
+
+		lolor_lock_switch(AccessExclusiveLock);
+	}
+
 	LockSharedObject(DatabaseRelationId, MyDatabaseId, 0, AccessExclusiveLock);
+
+	/*
+	 * The operator says the other sessions are safe.  If one of them did use
+	 * large objects before the switch, lolor_check_stale_function() turns
+	 * its next call into an error instead of a call to the wrong
+	 * implementation.
+	 */
+	if (lolor_allow_other_sessions)
+		return;
 
 	/*
 	 * Only client sessions are counted.  CountOtherDBBackends() would be
@@ -580,8 +634,201 @@ lolor_check_sole_session(const char *what)
 				 errdetail_plural("%lld other session is connected.",
 								  "%lld other sessions are connected.",
 								  (unsigned long) others, (long long) others),
-				 errhint("Disconnect them first. A session that already resolved the "
-						 "large object functions keeps calling the previous implementation.")));
+				 errhint("Disconnect them first, or set lolor.allow_other_sessions if they "
+						 "do not use large objects.")));
+}
+
+/*
+ * lolor_check_prepared_lo_users
+ *
+ *	Refuse if a prepared transaction holds the switch lock, that is, used
+ *	large objects before it was prepared.  It holds the lock until COMMIT
+ *	PREPARED or ROLLBACK PREPARED, which may never come on its own.  Its
+ *	locks are the ones in pg_locks without a pid.
+ */
+static void
+lolor_check_prepared_lo_users(const char *what)
+{
+	Oid			argtypes[2] = {OIDOID, OIDOID};
+	Datum		values[2];
+	int			ret;
+	int64		prepared;
+	bool		isnull;
+
+	if (SPI_connect() != SPI_OK_CONNECT)
+		elog(ERROR, "SPI_connect failed");
+
+	values[0] = ObjectIdGetDatum(MyDatabaseId);
+	values[1] = ObjectIdGetDatum(F_LO_OPEN);
+
+	ret = SPI_execute_with_args("SELECT count(*) FROM pg_catalog.pg_locks "
+								"WHERE locktype = 'object' "
+								"AND database = $1 "
+								"AND classid = 'pg_catalog.pg_proc'::pg_catalog.regclass "
+								"AND objid = $2 "
+								"AND granted AND pid IS NULL",
+								2, argtypes, values, NULL, true, 1);
+	if (ret != SPI_OK_SELECT || SPI_processed != 1)
+		elog(ERROR, "could not look for prepared transactions: %s",
+			 SPI_result_code_string(ret));
+
+	prepared = DatumGetInt64(SPI_getbinval(SPI_tuptable->vals[0],
+										   SPI_tuptable->tupdesc, 1, &isnull));
+	SPI_finish();
+
+	if (!isnull && prepared > 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_IN_USE),
+				 errmsg("cannot %s while a prepared transaction that used large objects is pending",
+						what),
+				 errhint("Finish it with COMMIT PREPARED or ROLLBACK PREPARED; pg_prepared_xacts lists them.")));
+}
+
+/*
+ * lolor_lock_switch
+ *
+ *	The lock that orders large object calls against enable(), disable(),
+ *	the migrations and the drop.  Every call of a native or lolor large
+ *	object function takes it in AccessShareLock; those operations take it in
+ *	AccessExclusiveLock.  So a switch waits for transactions that are using
+ *	large objects, and a call that arrives during the switch waits for it to
+ *	end and then sees the new names.  Sessions that never touch large
+ *	objects never take it.
+ *
+ *	The tag is the native lo_open(), which ALTER FUNCTION ... RENAME locks
+ *	the same way.
+ */
+void
+lolor_lock_switch(LOCKMODE mode)
+{
+	LockDatabaseObject(ProcedureRelationId, F_LO_OPEN, 0, mode);
+}
+
+/*
+ * lolor_try_lock_switch_exclusive
+ *
+ *	The switch lock in AccessExclusiveLock, without waiting.  Returns false
+ *	if another transaction holds it.
+ *
+ *	ConditionalLockDatabaseObject() would do, but it only appeared in minor
+ *	releases (16.10 and the matching ones of later branches), so a library
+ *	built against it would not load into an older server.  This is the same
+ *	thing spelled out.
+ */
+static bool
+lolor_try_lock_switch_exclusive(void)
+{
+	LOCKTAG		tag;
+
+	SET_LOCKTAG_OBJECT(tag, MyDatabaseId, ProcedureRelationId, F_LO_OPEN, 0);
+
+	if (LockAcquire(&tag, AccessExclusiveLock, false, true) == LOCKACQUIRE_NOT_AVAIL)
+		return false;
+
+	/* As LockDatabaseObject() does: see what the holder committed. */
+	AcceptInvalidationMessages();
+	return true;
+}
+
+/*
+ * lolor_check_stale_function
+ *
+ *	Refuse a call that reached a large object function through an OID the
+ *	session looked up before lolor was enabled or disabled.
+ *
+ *	A rename keeps the OID, and libpq caches the large object function OIDs
+ *	for each connection, as do cached plans.  The function's current name
+ *	says whether it is still the one in use: a native function renamed to
+ *	<name>_orig means lolor is enabled, and a lolor function renamed to
+ *	lolor_<name> means it is disabled.  Calling either would read or write
+ *	the store that is not in use, so tell the session to reconnect instead.
+ *
+ *	The switch lock comes first.  Taking it reads pending invalidations, so
+ *	the name looked up after it is the committed one.
+ */
+static void
+lolor_check_stale_function(Oid funcid, bool native)
+{
+	HeapTuple	tup;
+	char	   *name;
+	bool		stale;
+
+	lolor_lock_switch(AccessShareLock);
+
+	tup = SearchSysCache1(PROCOID, ObjectIdGetDatum(funcid));
+	if (!HeapTupleIsValid(tup))
+		return;
+
+	name = pstrdup(NameStr(((Form_pg_proc) GETSTRUCT(tup))->proname));
+	ReleaseSysCache(tup);
+
+	if (native)
+		stale = pg_str_endswith(name, "_orig");
+	else
+		stale = strncmp(name, "lolor_", strlen("lolor_")) == 0;
+
+	if (stale)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("function %s is no longer the large object implementation in use",
+						name),
+				 errdetail("lolor was %s after this statement or session looked up the large object functions.",
+						   native ? "enabled" : "disabled"),
+				 errhint("Run the statement again. If the error repeats, reconnect, since the client "
+						 "or a prepared statement cached the old function; or re-create the view, "
+						 "default or function that refers to it.")));
+
+	pfree(name);
+}
+
+/*
+ * lolor_check_current_call
+ *
+ *	lolor_check_stale_function() for lolor's own functions, called at the
+ *	top of each of them.  A call from C without an FmgrInfo did not go
+ *	through a cached OID and is not checked.
+ */
+void
+lolor_check_current_call(FunctionCallInfo fcinfo)
+{
+	if (fcinfo->flinfo != NULL)
+		lolor_check_stale_function(fcinfo->flinfo->fn_oid, false);
+}
+
+/*
+ * lolor_is_native_lo_function
+ *
+ *	Is this one of the built-in functions that lolor parks as <name>_orig?
+ */
+static bool
+lolor_is_native_lo_function(Oid funcid)
+{
+	switch (funcid)
+	{
+		case F_LO_OPEN:
+		case F_LO_CLOSE:
+		case F_LO_CREAT:
+		case F_LO_CREATE:
+		case F_LOREAD:
+		case F_LOWRITE:
+		case F_LO_EXPORT:
+		case F_LO_FROM_BYTEA:
+		case F_LO_GET_OID:
+		case F_LO_GET_OID_INT8_INT4:
+		case F_LO_IMPORT_TEXT:
+		case F_LO_IMPORT_TEXT_OID:
+		case F_LO_LSEEK:
+		case F_LO_LSEEK64:
+		case F_LO_PUT:
+		case F_LO_TELL:
+		case F_LO_TELL64:
+		case F_LO_TRUNCATE:
+		case F_LO_TRUNCATE64:
+		case F_LO_UNLINK:
+			return true;
+		default:
+			return false;
+	}
 }
 
 /*
@@ -846,11 +1093,25 @@ lolor_replication_drop_check(void)
  *	it.  Check the catalog state at the moment of deletion instead, from
  *	whichever process performs it.  lolor.allow_unsafe_drop skips every
  *	check.
+ *
+ *	It also sees every function call, through OAT_FUNCTION_EXECUTE: core
+ *	runs the hook when an expression calling a function is set up and on
+ *	every fastpath call, built-in functions included.  That is where a
+ *	session calling a native large object function through a stale OID is
+ *	caught; see lolor_check_stale_function().
  */
 static void
 lolor_object_access(ObjectAccessType access, Oid classId, Oid objectId,
 					int subId, void *arg)
 {
+	/*
+	 * A native large object function called while lolor is enabled.  The
+	 * switch costs nothing for other functions.
+	 */
+	if (access == OAT_FUNCTION_EXECUTE &&
+		lolor_is_native_lo_function(objectId))
+		lolor_check_stale_function(objectId, true);
+
 	if (access == OAT_DROP && !lolor_allow_unsafe_drop)
 	{
 		/* subId != 0 is a column being dropped, not the table. */

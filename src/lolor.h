@@ -13,6 +13,8 @@
 #define LOLOR_LARGEOBJECT_H
 
 #include "storage/large_object.h"
+#include "fmgr.h"
+#include "storage/lockdefs.h"
 #include "utils/acl.h"
 
 #define EXTENSION_NAME					"lolor"
@@ -43,6 +45,8 @@ extern Oid	get_LOLOR_LargeObjectMetadataOidIndexId(void);
 extern Oid	get_LOLOR_LargeObjectDescriptionRelationId(void);
 extern Oid	get_LOLOR_LargeObjectDescriptionIndexId(void);
 extern Oid	get_LOLOR_LargeObjectDescriptionRelationIdIfExists(void);
+extern void lolor_lock_switch(LOCKMODE mode);
+extern void lolor_check_current_call(FunctionCallInfo fcinfo);
 
 /* lolor_largeobject.c */
 extern Oid	LOLOR_LargeObjectCreate(Oid loid);
