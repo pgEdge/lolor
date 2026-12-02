@@ -38,6 +38,7 @@
 #include "nodes/value.h"
 #include "nodes/print.h"
 #include "storage/lmgr.h"
+#include "storage/lock.h"
 #include "tcop/utility.h"
 #include "utils/acl.h"
 #include "utils/builtins.h"
