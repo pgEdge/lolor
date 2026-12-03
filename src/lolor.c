@@ -1010,15 +1010,22 @@ lolor_storage_drop_check(Oid relid)
 	}
 
 	/*
-	 * No large objects, but rows that belonged to one may be left behind.
-	 * There is nothing lolor.migrate_to_native() could do with them, so the
-	 * hint differs.  One row is enough to refuse, and pg_largeobject can be
-	 * large, so do not count them all.
+	 * No large objects were counted, but the other tables may still hold
+	 * rows.  If pg_largeobject_metadata was scanned and is empty, the rows
+	 * belong to no object and there is nothing lolor.migrate_to_native()
+	 * could do with them.  If it was not scanned, because it is missing or
+	 * was detached with ALTER EXTENSION DROP TABLE, the rows may well belong
+	 * to objects, so do not call them leftovers or suggest deleting them.
+	 * One row is enough to refuse, and pg_largeobject can be large, so do not
+	 * count them all.
 	 */
 	for (i = 0; i < lengthof(leftovers); i++)
 	{
-		if (OidIsValid(leftoids[i]) &&
-			lolor_storage_count_rows(leftoids[i], 1) > 0)
+		if (!OidIsValid(leftoids[i]) ||
+			lolor_storage_count_rows(leftoids[i], 1) == 0)
+			continue;
+
+		if (OidIsValid(metaoid))
 			ereport(ERROR,
 					(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
 					 errmsg("cannot drop lolor storage while table \"%s.%s\" holds rows",
@@ -1026,6 +1033,15 @@ lolor_storage_drop_check(Oid relid)
 					 errdetail("The rows belong to no large object in \"%s.%s\".",
 							   EXTENSION_NAME, LOLOR_LARGEOBJECT_METADATA),
 					 errhint("Delete the rows, or set lolor.allow_unsafe_drop to discard them.")));
+		else
+			ereport(ERROR,
+					(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
+					 errmsg("cannot drop lolor storage while table \"%s.%s\" holds rows",
+							EXTENSION_NAME, leftovers[i]),
+					 errdetail("Table \"%s.%s\" is missing or does not belong to the extension, so the large objects could not be counted.",
+							   EXTENSION_NAME, LOLOR_LARGEOBJECT_METADATA),
+					 errhint("Add the table back with ALTER EXTENSION %s ADD TABLE, or set lolor.allow_unsafe_drop to discard the rows.",
+							 EXTENSION_NAME)));
 	}
 }
 

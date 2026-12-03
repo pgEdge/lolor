@@ -926,8 +926,18 @@ SET LOCAL lolor.allow_unsafe_drop = on;
 DROP EXTENSION lolor;
 SELECT count(*) AS extension_gone FROM pg_extension WHERE extname = 'lolor';
 ROLLBACK;
--- With all three tables empty the drop goes through
+-- With pg_largeobject_metadata detached its objects cannot be counted, so the
+-- pages are not called leftovers and the hint does not say to delete them
 DELETE FROM lolor.pg_largeobject_description;
+SELECT lo_from_bytea(0, 'metadata detached') AS detached_oid \gset
+ALTER EXTENSION lolor DROP TABLE lolor.pg_largeobject_metadata;
+\set VERBOSITY default
+DROP EXTENSION lolor;
+\set VERBOSITY terse
+ALTER EXTENSION lolor ADD TABLE lolor.pg_largeobject_metadata;
+DROP EXTENSION lolor;
+SELECT lo_unlink(:detached_oid);
+-- With all three tables empty the drop goes through
 DROP EXTENSION lolor;
 SELECT count(*) AS ext_left FROM pg_extension WHERE extname = 'lolor';
 

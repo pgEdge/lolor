@@ -2224,8 +2224,28 @@ SELECT count(*) AS extension_gone FROM pg_extension WHERE extname = 'lolor';
 (1 row)
 
 ROLLBACK;
--- With all three tables empty the drop goes through
+-- With pg_largeobject_metadata detached its objects cannot be counted, so the
+-- pages are not called leftovers and the hint does not say to delete them
 DELETE FROM lolor.pg_largeobject_description;
+SELECT lo_from_bytea(0, 'metadata detached') AS detached_oid \gset
+ALTER EXTENSION lolor DROP TABLE lolor.pg_largeobject_metadata;
+\set VERBOSITY default
+DROP EXTENSION lolor;
+NOTICE:  lolor: reconnect existing client sessions; they cache large object function OIDs
+ERROR:  cannot drop lolor storage while table "lolor.pg_largeobject" holds rows
+DETAIL:  Table "lolor.pg_largeobject_metadata" is missing or does not belong to the extension, so the large objects could not be counted.
+HINT:  Add the table back with ALTER EXTENSION lolor ADD TABLE, or set lolor.allow_unsafe_drop to discard the rows.
+\set VERBOSITY terse
+ALTER EXTENSION lolor ADD TABLE lolor.pg_largeobject_metadata;
+DROP EXTENSION lolor;
+ERROR:  cannot drop lolor storage while it holds 1 large object
+SELECT lo_unlink(:detached_oid);
+ lo_unlink 
+-----------
+         1
+(1 row)
+
+-- With all three tables empty the drop goes through
 DROP EXTENSION lolor;
 NOTICE:  lolor: reconnect existing client sessions; they cache large object function OIDs
 SELECT count(*) AS ext_left FROM pg_extension WHERE extname = 'lolor';
