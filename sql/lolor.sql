@@ -402,6 +402,15 @@ SELECT coalesce(string_agg(oid::text, ',' ORDER BY oid), '') AS restored_by_drop
 ROLLBACK;
 SELECT :'restored_by_disable' = :'restored_by_drop' AS same_functions_restored,
        :'restored_by_disable' = trim(:'parked_oids', '{}') AS all_parked_restored;
+-- A built-in function that merely ends in _orig is not one lolor parked, so
+-- the drop leaves it alone
+BEGIN;
+ALTER FUNCTION pg_catalog.int4abs(int4) RENAME TO int4abs_orig;
+SET LOCAL lolor.allow_unsafe_drop = on;
+DROP EXTENSION lolor;
+SELECT to_regprocedure('pg_catalog.int4abs_orig(int4)') IS NOT NULL AS other_orig_untouched,
+       to_regprocedure('pg_catalog.int4abs(int4)') IS NULL AS other_name_not_taken;
+ROLLBACK;
 -- A rename that fails stops the drop, so nothing is lost and it can be
 -- tried again
 BEGIN;
@@ -450,8 +459,15 @@ ALTER FUNCTION pg_catalog.lo_open_orig(oid, int4) RENAME TO lo_open;
 SET LOCAL lolor.allow_unsafe_drop = on;
 DROP EXTENSION lolor;
 ROLLBACK;
-ALTER EVENT TRIGGER lo_on_drop_extension ENABLE ALWAYS;
+-- With lolor disabled, a built-in function that merely ends in _orig does not
+-- set off the warning
 SELECT lolor.disable();
+BEGIN;
+ALTER FUNCTION pg_catalog.int4abs(int4) RENAME TO int4abs_orig;
+SET LOCAL lolor.allow_unsafe_drop = on;
+DROP EXTENSION lolor;
+ROLLBACK;
+ALTER EVENT TRIGGER lo_on_drop_extension ENABLE ALWAYS;
 -- Back on the supported path: migrate out by hand, then drop
 SELECT lolor.enable();
 SELECT lolor.migrate_to_native();

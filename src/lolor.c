@@ -21,7 +21,6 @@
 #include "access/genam.h"
 #include "access/htup_details.h"
 #include "access/table.h"
-#include "access/transam.h"
 #include "catalog/dependency.h"
 #include "catalog/namespace.h"
 #include "catalog/objectaccess.h"
@@ -41,6 +40,7 @@
 #include "storage/lock.h"
 #include "tcop/utility.h"
 #include "utils/acl.h"
+#include "utils/array.h"
 #include "utils/builtins.h"
 #include "lib/stringinfo.h"
 #include "utils/fmgroids.h"
@@ -61,6 +61,35 @@ static bool lolor_allow_other_sessions = false;
 
 static object_access_hook_type prev_object_access_hook = NULL;
 static ProcessUtility_hook_type prev_ProcessUtility = NULL;
+
+/*
+ * The built-in large object functions that lolor parks as <name>_orig while
+ * it is enabled.  This list is what "parked" means: a function counts only if
+ * its OID is here, so a built-in function that merely ends in _orig, which a
+ * later release of PostgreSQL could add, is never taken for one of ours.
+ */
+static const Oid lolor_native_lo_functions[] = {
+	F_LO_OPEN,
+	F_LO_CLOSE,
+	F_LO_CREAT,
+	F_LO_CREATE,
+	F_LOREAD,
+	F_LOWRITE,
+	F_LO_EXPORT,
+	F_LO_FROM_BYTEA,
+	F_LO_GET_OID,
+	F_LO_GET_OID_INT8_INT4,
+	F_LO_IMPORT_TEXT,
+	F_LO_IMPORT_TEXT_OID,
+	F_LO_LSEEK,
+	F_LO_LSEEK64,
+	F_LO_PUT,
+	F_LO_TELL,
+	F_LO_TELL64,
+	F_LO_TRUNCATE,
+	F_LO_TRUNCATE64,
+	F_LO_UNLINK,
+};
 
 void	_PG_init(void);
 static void lolor_object_access(ObjectAccessType access, Oid classId,
@@ -824,32 +853,12 @@ lolor_check_current_call(FunctionCallInfo fcinfo)
 static bool
 lolor_is_native_lo_function(Oid funcid)
 {
-	switch (funcid)
+	for (int i = 0; i < lengthof(lolor_native_lo_functions); i++)
 	{
-		case F_LO_OPEN:
-		case F_LO_CLOSE:
-		case F_LO_CREAT:
-		case F_LO_CREATE:
-		case F_LOREAD:
-		case F_LOWRITE:
-		case F_LO_EXPORT:
-		case F_LO_FROM_BYTEA:
-		case F_LO_GET_OID:
-		case F_LO_GET_OID_INT8_INT4:
-		case F_LO_IMPORT_TEXT:
-		case F_LO_IMPORT_TEXT_OID:
-		case F_LO_LSEEK:
-		case F_LO_LSEEK64:
-		case F_LO_PUT:
-		case F_LO_TELL:
-		case F_LO_TELL64:
-		case F_LO_TRUNCATE:
-		case F_LO_TRUNCATE64:
-		case F_LO_UNLINK:
+		if (lolor_native_lo_functions[i] == funcid)
 			return true;
-		default:
-			return false;
 	}
+	return false;
 }
 
 /*
@@ -1171,43 +1180,38 @@ lolor_object_access(ObjectAccessType access, Oid classId, Oid objectId,
  *
  *	lolor_orig_functions_present() probes lo_open() alone, which is the
  *	definition of "enabled".  That misses a catalog somebody repaired
- *	halfway by hand, so look at all of them here: a built-in function in
- *	pg_catalog whose name ends in _orig.  Core has none of its own.
+ *	halfway by hand, so look at all of them here: any function in
+ *	lolor_native_lo_functions whose name ends in _orig.
+ *	lolor_restore_names_query uses the same test.
  */
 static bool
 lolor_native_functions_parked(void)
 {
-	Relation	rel;
-	SysScanDesc scan;
-	HeapTuple	tup;
-	bool		found = false;
-
-	rel = table_open(ProcedureRelationId, AccessShareLock);
-	scan = systable_beginscan(rel, InvalidOid, false, NULL, 0, NULL);
-	while (HeapTupleIsValid(tup = systable_getnext(scan)))
+	for (int i = 0; i < lengthof(lolor_native_lo_functions); i++)
 	{
-		Form_pg_proc proc = (Form_pg_proc) GETSTRUCT(tup);
+		HeapTuple	tup;
+		bool		parked;
 
-		if (proc->pronamespace == PG_CATALOG_NAMESPACE &&
-			proc->oid < FirstNormalObjectId &&
-			pg_str_endswith(NameStr(proc->proname), "_orig"))
-		{
-			found = true;
-			break;
-		}
+		tup = SearchSysCache1(PROCOID,
+							  ObjectIdGetDatum(lolor_native_lo_functions[i]));
+		if (!HeapTupleIsValid(tup))
+			continue;
+		parked = pg_str_endswith(NameStr(((Form_pg_proc) GETSTRUCT(tup))->proname),
+								 "_orig");
+		ReleaseSysCache(tup);
+		if (parked)
+			return true;
 	}
-	systable_endscan(scan);
-	table_close(rel, AccessShareLock);
-
-	return found;
+	return false;
 }
 
 /*
  * The statements that put the native large object functions back, in the
  * order to run them.
  *
- * A parked function is a built-in one in pg_catalog named <name>_orig.  If a
- * function of this extension holds <name> with the same arguments, it is
+ * A parked function is one in lolor_native_lo_functions, passed as $1, that
+ * is named <name>_orig; lolor_native_functions_parked() uses the same test.
+ * If a function of this extension holds <name> with the same arguments, it is
  * moved to lolor_<name> first, as disable() would leave it; it goes with the
  * extension.  Then the parked function is renamed back.  The second step
  * does not depend on the first, so that a name somebody already freed by
@@ -1222,8 +1226,7 @@ static const char *const lolor_restore_names_query =
 "  SELECT o.oid, o.proargtypes, "
 "         pg_catalog.left(o.proname::pg_catalog.text, -5) AS name "
 "    FROM pg_catalog.pg_proc o "
-"   WHERE o.pronamespace OPERATOR(pg_catalog.=) 'pg_catalog'::pg_catalog.regnamespace "
-"     AND o.oid OPERATOR(pg_catalog.<) " CppAsString2(FirstNormalObjectId) "::pg_catalog.oid "
+"   WHERE o.oid OPERATOR(pg_catalog.=) ANY ($1) "
 "     AND pg_catalog.right(o.proname::pg_catalog.text, 5) OPERATOR(pg_catalog.=) '_orig'"
 ") "
 "SELECT s.stmt FROM ("
@@ -1277,11 +1280,20 @@ lolor_unsafe_restore_native_names(void)
 	SPITupleTable *stmts;
 	uint64		nstmts;
 	uint64		i;
+	Datum		elems[lengthof(lolor_native_lo_functions)];
+	Oid			argtypes[1] = {OIDARRAYOID};
+	Datum		values[1];
+
+	for (int j = 0; j < lengthof(lolor_native_lo_functions); j++)
+		elems[j] = ObjectIdGetDatum(lolor_native_lo_functions[j]);
+	values[0] = PointerGetDatum(construct_array(elems, lengthof(elems), OIDOID,
+												sizeof(Oid), true, TYPALIGN_INT));
 
 	if (SPI_connect() != SPI_OK_CONNECT)
 		elog(ERROR, "SPI_connect failed");
 
-	if (SPI_execute(lolor_restore_names_query, false, 0) != SPI_OK_SELECT)
+	if (SPI_execute_with_args(lolor_restore_names_query, 1, argtypes, values,
+							  NULL, false, 0) != SPI_OK_SELECT)
 		elog(ERROR, "could not list the parked functions");
 
 	stmts = SPI_tuptable;

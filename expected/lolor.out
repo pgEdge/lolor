@@ -1009,6 +1009,21 @@ SELECT :'restored_by_disable' = :'restored_by_drop' AS same_functions_restored,
  t                       | t
 (1 row)
 
+-- A built-in function that merely ends in _orig is not one lolor parked, so
+-- the drop leaves it alone
+BEGIN;
+ALTER FUNCTION pg_catalog.int4abs(int4) RENAME TO int4abs_orig;
+SET LOCAL lolor.allow_unsafe_drop = on;
+DROP EXTENSION lolor;
+NOTICE:  lolor: reconnect existing client sessions; they cache large object function OIDs
+SELECT to_regprocedure('pg_catalog.int4abs_orig(int4)') IS NOT NULL AS other_orig_untouched,
+       to_regprocedure('pg_catalog.int4abs(int4)') IS NULL AS other_name_not_taken;
+ other_orig_untouched | other_name_not_taken 
+----------------------+----------------------
+ t                    | t
+(1 row)
+
+ROLLBACK;
 -- A rename that fails stops the drop, so nothing is lost and it can be
 -- tried again
 BEGIN;
@@ -1082,7 +1097,8 @@ SET LOCAL lolor.allow_unsafe_drop = on;
 DROP EXTENSION lolor;
 WARNING:  lolor.allow_unsafe_drop is on: the native large object function names are not restored
 ROLLBACK;
-ALTER EVENT TRIGGER lo_on_drop_extension ENABLE ALWAYS;
+-- With lolor disabled, a built-in function that merely ends in _orig does not
+-- set off the warning
 SELECT lolor.disable();
 NOTICE:  lolor: reconnect existing client sessions; they cache large object function OIDs
  disable 
@@ -1090,6 +1106,12 @@ NOTICE:  lolor: reconnect existing client sessions; they cache large object func
  t
 (1 row)
 
+BEGIN;
+ALTER FUNCTION pg_catalog.int4abs(int4) RENAME TO int4abs_orig;
+SET LOCAL lolor.allow_unsafe_drop = on;
+DROP EXTENSION lolor;
+ROLLBACK;
+ALTER EVENT TRIGGER lo_on_drop_extension ENABLE ALWAYS;
 -- Back on the supported path: migrate out by hand, then drop
 SELECT lolor.enable();
 NOTICE:  lolor: reconnect existing client sessions; they cache large object function OIDs

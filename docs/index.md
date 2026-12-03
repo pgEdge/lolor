@@ -81,11 +81,18 @@ puts the native function names back, and stops with the error if a rename
 fails, so that it can be tried again. Other sessions may be connected during
 such a drop; they must reconnect before they use large objects again. If the
 `lo_on_drop_extension` event trigger is disabled, nothing is renamed and the
-drop warns that the names are still parked. While lolor is enabled, a normal
-drop renames the native functions back, so it has the same requirements as
-`lolor.disable()`: no other session connected to the database, and a client
-session. A disabled lolor renames nothing, and the drop has no such
-requirement.
+drop warns that the names are still parked.
+
+If the rename keeps failing, something else holds a name the drop needs,
+for example a `pg_catalog.lolor_<name>` function that is not lolor's own.
+Either remove or rename whatever holds the name and run the drop again, or
+disable the `lo_on_drop_extension` event trigger, drop, and rename the
+`pg_catalog.lo_*_orig` functions back by hand; the drop warns in that case.
+
+While lolor is enabled, a normal drop renames the native functions back, so
+it has the same requirements as `lolor.disable()`: no other session connected
+to the database, and a client session. A disabled lolor renames nothing, and
+the drop has no such requirement.
 
 `lolor.enable()` and `lolor.disable()` refuse while
 any other session is connected to the database, and refuse to run from
