@@ -214,7 +214,12 @@ migration interacts with replication:
   any logical slot when Spock is absent. Subscribers would otherwise
   decode the migration as ordinary row changes.
 - A logical replication slot created while a migration runs waits for the
-  migration to commit and does not decode it.
+  migration to commit and does not decode it. A slot copied from one in
+  another database with `pg_copy_logical_replication_slot()` is the
+  exception: it starts where the original was and decodes the migration.
+- On PostgreSQL 16.0 to 16.3, where a new slot can skip that wait, both
+  functions refuse while any database in the cluster has a logical
+  replication slot.
 - Native large objects are never replicated, so run the migration on each
   node that holds native large objects, and connect to that node directly.
   The functions refuse to run inside an apply worker.

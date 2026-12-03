@@ -92,14 +92,17 @@ $slotter->query_until(
 ));
 
 # The slot either waits for the migration or, if the migration has no
-# transaction ID yet, finishes at once.
+# transaction ID yet, finishes at once.  psql prints the marker before the
+# statement reaches the server, so idle counts only once the statement has
+# run.
 ok( poll_session(
 		$locker, qq(
 		SELECT EXISTS (SELECT FROM pg_locks
 		                WHERE pid = $slotter_pid AND locktype = 'transactionid'
 		                  AND NOT granted)
 		    OR EXISTS (SELECT FROM pg_stat_activity
-		                WHERE pid = $slotter_pid AND state = 'idle'))),
+		                WHERE pid = $slotter_pid AND state = 'idle'
+		                  AND query LIKE '%pg_create_logical_replication_slot%'))),
 	"the slot creation is under way");
 is( $locker->query_safe(
 		qq(
