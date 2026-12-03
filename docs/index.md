@@ -85,10 +85,12 @@ drop warns that the names are still parked.
 
 If the rename keeps failing, something else holds a name the drop needs,
 for example a `pg_catalog.lolor_<name>` function that is not lolor's own.
-Either remove or rename whatever holds the name and run the drop again, or
-disable the `lo_on_drop_extension` event trigger, drop, and rename the
+Either remove or rename whatever holds the name and run the drop again, or,
+with `lolor.allow_unsafe_drop` still on for the session, disable the
+`lo_on_drop_extension` event trigger, drop, and rename the
 `pg_catalog.lo*_orig` functions back by hand, `loread_orig` and
-`lowrite_orig` included; the drop warns in that case.
+`lowrite_orig` included; the drop warns in that case. Without the setting
+the drop is refused while lolor is enabled.
 
 While lolor is enabled, a normal drop renames the native functions back, so
 it has the same requirements as `lolor.disable()`: no other session connected
