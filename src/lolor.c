@@ -1167,7 +1167,7 @@ lolor_object_access(ObjectAccessType access, Oid classId, Oid objectId,
 		lolor_native_functions_parked())
 		ereport(WARNING,
 				(errmsg("lolor.allow_unsafe_drop is on: the native large object function names are not restored"),
-				 errhint("Rename the pg_catalog.lo_*_orig functions back by hand, or run lolor.disable() before the drop.")));
+				 errhint("Rename the pg_catalog.lo*_orig functions back by hand, or run lolor.disable() before the drop.")));
 
 	if (prev_object_access_hook)
 		prev_object_access_hook(access, classId, objectId, subId, arg);
@@ -1525,7 +1525,7 @@ lolor_on_drop_extension(PG_FUNCTION_ARGS)
 		ereport(ERROR,
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("cannot drop the lolor extension: lolor.disable() did not restore the native large object functions"),
-				 errhint("Check the pg_catalog.lo_*_orig and pg_catalog.lolor_lo_* functions and run lolor.disable() by hand.")));
+				 errhint("Check the pg_catalog.lo*_orig and pg_catalog.lolor_lo* functions and run lolor.disable() by hand.")));
 
 	PG_RETURN_NULL();
 }
