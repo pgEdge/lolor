@@ -885,54 +885,148 @@ lolor_require_version_match(PG_FUNCTION_ARGS)
 }
 
 /*
- * lolor_storage_drop_check
+ * lolor_storage_table
  *
- *	Refuse to delete lolor.pg_largeobject_metadata while it holds rows.
- *
- *	The lolor tables are members of the extension, and members are deleted
- *	before the extension itself, so this is the last moment at which the
- *	contents can still be counted.
+ *	Look up one of the storage tables by name.  Returns InvalidOid when the
+ *	table is absent, as pg_largeobject_description is until the extension is
+ *	updated, or when it does not belong to the extension: a same-named table
+ *	in a squatted schema is not ours, and neither is one detached with ALTER
+ *	EXTENSION DROP TABLE.
  */
-static void
-lolor_storage_drop_check(Oid relid)
+static Oid
+lolor_storage_table(const char *relname)
 {
 	Oid			nspoid;
 	Oid			extoid;
+	Oid			relid;
+
+	nspoid = get_namespace_oid(EXTENSION_NAME, true);
+	if (!OidIsValid(nspoid))
+		return InvalidOid;
+
+	relid = get_relname_relid(relname, nspoid);
+	if (!OidIsValid(relid))
+		return InvalidOid;
+
+	extoid = get_extension_oid(EXTENSION_NAME, true);
+	if (!OidIsValid(extoid) ||
+		getExtensionOfObject(RelationRelationId, relid) != extoid)
+		return InvalidOid;
+
+	return relid;
+}
+
+/*
+ * lolor_storage_count_rows
+ *
+ *	Count the rows of a storage table, or with limit > 0 stop once that many
+ *	have been seen.
+ *
+ *	From the hook the dropper already holds AccessExclusiveLock; from the
+ *	event trigger nothing is locked yet.  AccessShareLock is right for both.
+ */
+static int64
+lolor_storage_count_rows(Oid relid, int64 limit)
+{
 	Relation	rel;
 	SysScanDesc scan;
 	int64		count = 0;
 
-	/* Fast exit for the usual case: some table that is not ours. */
-	nspoid = get_namespace_oid(EXTENSION_NAME, true);
-	if (!OidIsValid(nspoid) ||
-		get_relname_relid(LOLOR_LARGEOBJECT_METADATA, nspoid) != relid)
-		return;
-
-	/* A same-named table in a squatted schema is not ours either. */
-	extoid = get_extension_oid(EXTENSION_NAME, true);
-	if (!OidIsValid(extoid) ||
-		getExtensionOfObject(RelationRelationId, relid) != extoid)
-		return;
-
-	/*
-	 * From the hook the dropper already holds AccessExclusiveLock; from the
-	 * event trigger nothing is locked yet.  AccessShareLock is right for
-	 * both.
-	 */
 	rel = table_open(relid, AccessShareLock);
 	scan = systable_beginscan(rel, InvalidOid, false, NULL, 0, NULL);
 	while (HeapTupleIsValid(systable_getnext(scan)))
+	{
 		count++;
+		if (limit > 0 && count >= limit)
+			break;
+	}
 	systable_endscan(scan);
 	table_close(rel, AccessShareLock);
 
-	if (count > 0)
-		ereport(ERROR,
-				(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
-				 errmsg_plural("cannot drop lolor storage while it holds %lld large object",
-							   "cannot drop lolor storage while it holds %lld large objects",
-							   (unsigned long) count, (long long) count),
-				 errhint("Run lolor.migrate_to_native() first, or set lolor.allow_unsafe_drop to discard them.")));
+	return count;
+}
+
+/*
+ * lolor_storage_drop_check
+ *
+ *	Refuse to delete a lolor storage table while the storage holds rows.
+ *
+ *	The lolor tables are members of the extension, and members are deleted
+ *	before the extension itself, so this is the last moment at which the
+ *	contents can still be counted.
+ *
+ *	All three tables are looked at, whichever of them is being deleted.  The
+ *	large objects are the rows of pg_largeobject_metadata, but counting only
+ *	those lets the drop through once that table has been emptied by hand,
+ *	and the data pages and comments left in the other two would be discarded
+ *	without a word.  The order in which the tables are deleted is not ours to
+ *	choose, so each deletion checks every table that is still there; the
+ *	first one sees them all.
+ */
+static void
+lolor_storage_drop_check(Oid relid)
+{
+	static const char *const leftovers[] = {
+		LOLOR_LARGEOBJECT_CATALOG,
+		LOLOR_LARGEOBJECT_DESCRIPTION
+	};
+	Oid			leftoids[lengthof(leftovers)];
+	Oid			nspoid;
+	Oid			metaoid;
+	bool		ours;
+	int64		count;
+	int			i;
+
+	/*
+	 * Fast exit for the usual case: some table that is not ours.  This runs
+	 * for every table that is dropped, so settle it with one syscache lookup
+	 * before the extension membership is looked up.
+	 */
+	nspoid = get_namespace_oid(EXTENSION_NAME, true);
+	if (!OidIsValid(nspoid) || get_rel_namespace(relid) != nspoid)
+		return;
+
+	metaoid = lolor_storage_table(LOLOR_LARGEOBJECT_METADATA);
+	ours = (relid == metaoid);
+	for (i = 0; i < lengthof(leftovers); i++)
+	{
+		leftoids[i] = lolor_storage_table(leftovers[i]);
+		if (relid == leftoids[i])
+			ours = true;
+	}
+	if (!ours)
+		return;
+
+	if (OidIsValid(metaoid))
+	{
+		count = lolor_storage_count_rows(metaoid, 0);
+		if (count > 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
+					 errmsg_plural("cannot drop lolor storage while it holds %lld large object",
+								   "cannot drop lolor storage while it holds %lld large objects",
+								   (unsigned long) count, (long long) count),
+					 errhint("Run lolor.migrate_to_native() first, or set lolor.allow_unsafe_drop to discard them.")));
+	}
+
+	/*
+	 * No large objects, but rows that belonged to one may be left behind.
+	 * There is nothing lolor.migrate_to_native() could do with them, so the
+	 * hint differs.  One row is enough to refuse, and pg_largeobject can be
+	 * large, so do not count them all.
+	 */
+	for (i = 0; i < lengthof(leftovers); i++)
+	{
+		if (OidIsValid(leftoids[i]) &&
+			lolor_storage_count_rows(leftoids[i], 1) > 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
+					 errmsg("cannot drop lolor storage while table \"%s.%s\" holds rows",
+							EXTENSION_NAME, leftovers[i]),
+					 errdetail("The rows belong to no large object in \"%s.%s\".",
+							   EXTENSION_NAME, LOLOR_LARGEOBJECT_METADATA),
+					 errhint("Delete the rows, or set lolor.allow_unsafe_drop to discard them.")));
+	}
 }
 
 /*

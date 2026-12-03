@@ -897,6 +897,41 @@ SELECT to_regprocedure('pg_catalog.lo_open_orig(oid,int4)') IS NULL AS no_orig_l
 DROP ROLE lolor_schema_owner;
 
 --
+-- The drop is refused while any of the storage tables holds rows, not only
+-- while pg_largeobject_metadata does.  Emptying that table by hand leaves the
+-- data pages behind, and the drop must not discard them without a word.
+--
+CREATE EXTENSION lolor;
+SELECT lo_from_bytea(0, repeat('x', 5000)::bytea) AS orphaned_oid \gset
+TRUNCATE lolor.pg_largeobject_metadata;
+SELECT count(*) AS pages_left FROM lolor.pg_largeobject;
+DROP EXTENSION lolor;
+DROP SCHEMA lolor CASCADE;
+-- The object access hook refuses it too, when the trigger does not run
+ALTER EVENT TRIGGER lo_on_drop_extension DISABLE;
+DROP EXTENSION lolor;
+ALTER EVENT TRIGGER lo_on_drop_extension ENABLE ALWAYS;
+SELECT count(*) AS pages_still_there FROM lolor.pg_largeobject;
+-- DELETE leaves the same pages behind as TRUNCATE does
+SELECT lo_from_bytea(0, 'second object') AS deleted_oid \gset
+DELETE FROM lolor.pg_largeobject_metadata;
+DROP EXTENSION lolor;
+-- A parked comment without its object is refused the same way
+DELETE FROM lolor.pg_largeobject;
+INSERT INTO lolor.pg_largeobject_description VALUES (:orphaned_oid, 'comment left behind');
+DROP EXTENSION lolor;
+-- The escape hatch still discards whatever is left
+BEGIN;
+SET LOCAL lolor.allow_unsafe_drop = on;
+DROP EXTENSION lolor;
+SELECT count(*) AS extension_gone FROM pg_extension WHERE extname = 'lolor';
+ROLLBACK;
+-- With all three tables empty the drop goes through
+DELETE FROM lolor.pg_largeobject_description;
+DROP EXTENSION lolor;
+SELECT count(*) AS ext_left FROM pg_extension WHERE extname = 'lolor';
+
+--
 -- Dropping lolor while its tables are replicated does not fail by itself; it
 -- breaks replication afterwards, so the drop is refused until the tables are
 -- taken out of the publication (or subscription, or spock replication set).

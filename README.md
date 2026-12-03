@@ -101,7 +101,10 @@ DROP EXTENSION lolor;
 
 The drop is refused while any object remains in lolor storage, on every path
 that reaches the extension (`DROP EXTENSION`, `DROP SCHEMA lolor CASCADE`,
-`DROP OWNED BY`). The drop itself moves no data; an event trigger puts the
+`DROP OWNED BY`). It is also refused while `lolor.pg_largeobject` or
+`lolor.pg_largeobject_description` still holds rows that belong to no object,
+as happens after `lolor.pg_largeobject_metadata` is emptied by hand; delete
+those rows first. The drop itself moves no data; an event trigger puts the
 native `pg_catalog.lo_*` names back first, so a normal drop of an enabled lolor
 works. An object access hook makes the same checks when the extension is
 deleted, and also refuses if lolor is still enabled at that point, for example
