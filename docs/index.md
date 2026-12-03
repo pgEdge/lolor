@@ -122,6 +122,17 @@ doing anything (0 is reserved for "nothing to migrate"), while
 migrating; merely disabling a subscription is not sufficient, since its slot
 retains the changes and delivers them when replication resumes.
 
+A logical replication slot created while a migration runs waits for the
+migration to commit and does not decode it. Two cases are not covered:
+
+- On PostgreSQL 16.0 to 16.3, a new slot can skip that wait by starting from
+  a snapshot that another slot saved. On those versions both functions refuse
+  while a logical replication slot exists in any database of the cluster.
+  Update to 16.4 or later.
+- A slot copied with `pg_copy_logical_replication_slot()` from a slot in
+  another database starts where the original was and does decode the
+  migration. Do not copy slots into a database while it migrates.
+
 ### Migrating in a cluster that already has several nodes
 
 Native large objects are never replicated, so before migration each node holds

@@ -649,6 +649,42 @@ DECLARE
   foreign_slots boolean;
   spock_ready   boolean;
 BEGIN
+  -- Take the migration's transaction ID before looking for slots.  A new
+  -- logical slot shows up in pg_replication_slots before it logs the
+  -- transactions that are running, and it decodes none of those: it waits
+  -- for them to finish first.  So a slot is either seen below, or it is
+  -- created while this transaction already has its ID and never decodes
+  -- it.  Without the ID, a slot created between this check and the first
+  -- write would decode the migration.
+  --
+  -- That does not hold for a slot copied with
+  -- pg_copy_logical_replication_slot() from one in another database: the
+  -- copy starts where the original was, without waiting.  Closing that
+  -- would mean refusing whenever any database has a logical slot.
+  PERFORM pg_catalog.pg_current_xact_id();
+
+  -- Before 16.4 a new slot can also skip the wait, by loading a snapshot
+  -- that a slot already decoding, in this database or another, saved to
+  -- disk.  Refuse there while any logical slot exists in the cluster.
+  IF pg_catalog.current_setting('server_version_num')::integer
+       BETWEEN 160000 AND 160003
+     AND EXISTS (SELECT 1 FROM pg_catalog.pg_replication_slots
+                  WHERE slot_type = 'logical') THEN
+    IF strict_mode THEN
+      RAISE EXCEPTION 'cannot migrate large objects: logical replication slot(s) exist and PostgreSQL is older than 16.4'
+        USING DETAIL = 'Before PostgreSQL 16.4, a logical slot created during the '
+                       'migration can start from a snapshot another slot saved, '
+                       'without waiting for the migration, and decode it',
+              HINT = 'Update PostgreSQL to 16.4 or later, or drop the logical '
+                     'replication slots in every database of this cluster and retry';
+    END IF;
+    RAISE WARNING 'not migrating: logical replication slot(s) exist and PostgreSQL is older than 16.4'
+      USING DETAIL = 'This call is a no-op: no large objects were migrated',
+            HINT = 'Update PostgreSQL to 16.4 or later, or drop the logical '
+                   'replication slots in every database of this cluster and retry';
+    RETURN NULL;
+  END IF;
+
   SELECT EXISTS (
     SELECT 1 FROM pg_catalog.pg_replication_slots
      WHERE slot_type = 'logical' AND database = current_database()
