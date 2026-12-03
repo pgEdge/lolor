@@ -347,6 +347,61 @@ SELECT lo_unlink(lo_from_bytea(0, 'native again')) AS native_works;
 CREATE EXTENSION lolor;
 SELECT lolor.is_enabled() AS reinstalled_enabled;
 ROLLBACK;
+-- The native functions lolor has parked, to check each drop and disable()
+-- below against
+SELECT '{' || string_agg(oid::text, ',' ORDER BY oid) || '}' AS parked_oids
+  FROM pg_proc
+ WHERE pronamespace = 'pg_catalog'::regnamespace AND oid < 16384
+   AND proname LIKE '%\_orig' \gset
+SELECT cardinality(:'parked_oids'::oid[]) AS parked_count;
+-- The same when DROP SCHEMA reaches the extension
+BEGIN;
+SET LOCAL lolor.allow_unsafe_drop = on;
+DROP SCHEMA lolor CASCADE;
+SELECT count(*) AS extension_gone FROM pg_extension WHERE extname = 'lolor';
+SELECT count(*) AS natives_back FROM pg_proc
+ WHERE oid = ANY (:'parked_oids'::oid[]) AND proname NOT LIKE '%\_orig';
+SELECT count(*) AS left_parked FROM pg_proc
+ WHERE pronamespace = 'pg_catalog'::regnamespace
+   AND (proname LIKE '%\_orig' OR proname LIKE 'lolor\_%');
+SELECT lo_unlink(lo_from_bytea(0, 'native after DROP SCHEMA')) AS native_works;
+CREATE EXTENSION lolor;
+SELECT lolor.is_enabled() AS reinstalled_enabled;
+ROLLBACK;
+-- and when DROP OWNED BY does
+BEGIN;
+CREATE ROLE regress_lolor_unsafe_owner;
+ALTER SCHEMA lolor OWNER TO regress_lolor_unsafe_owner;
+SET LOCAL lolor.allow_unsafe_drop = on;
+DROP OWNED BY regress_lolor_unsafe_owner CASCADE;
+SELECT count(*) AS extension_gone FROM pg_extension WHERE extname = 'lolor';
+SELECT count(*) AS natives_back FROM pg_proc
+ WHERE oid = ANY (:'parked_oids'::oid[]) AND proname NOT LIKE '%\_orig';
+SELECT count(*) AS left_parked FROM pg_proc
+ WHERE pronamespace = 'pg_catalog'::regnamespace
+   AND (proname LIKE '%\_orig' OR proname LIKE 'lolor\_%');
+SELECT lo_unlink(lo_from_bytea(0, 'native after DROP OWNED BY')) AS native_works;
+CREATE EXTENSION lolor;
+SELECT lolor.is_enabled() AS reinstalled_enabled;
+ROLLBACK;
+-- disable() renames a fixed list of functions back, while the unsafe drop
+-- works out what to rename from the catalog.  They must restore the same
+-- functions, so this fails the day the two disagree.
+BEGIN;
+SELECT lolor.disable();
+SELECT coalesce(string_agg(oid::text, ',' ORDER BY oid), '') AS restored_by_disable
+  FROM pg_proc
+ WHERE oid = ANY (:'parked_oids'::oid[]) AND proname NOT LIKE '%\_orig' \gset
+ROLLBACK;
+BEGIN;
+SET LOCAL lolor.allow_unsafe_drop = on;
+DROP EXTENSION lolor;
+SELECT coalesce(string_agg(oid::text, ',' ORDER BY oid), '') AS restored_by_drop
+  FROM pg_proc
+ WHERE oid = ANY (:'parked_oids'::oid[]) AND proname NOT LIKE '%\_orig' \gset
+ROLLBACK;
+SELECT :'restored_by_disable' = :'restored_by_drop' AS same_functions_restored,
+       :'restored_by_disable' = trim(:'parked_oids', '{}') AS all_parked_restored;
 -- A rename that fails stops the drop, so nothing is lost and it can be
 -- tried again
 BEGIN;
