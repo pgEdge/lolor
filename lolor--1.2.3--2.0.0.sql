@@ -584,6 +584,15 @@ DECLARE
   foreign_slots boolean;
   spock_ready   boolean;
 BEGIN
+  -- Take the migration's transaction ID before looking for slots.  A new
+  -- logical slot shows up in pg_replication_slots before it logs the
+  -- transactions that are running, and it decodes none of those: it waits
+  -- for them to finish first.  So a slot is either seen below, or it is
+  -- created while this transaction already has its ID and never decodes
+  -- it.  Without the ID, a slot created between this check and the first
+  -- write would decode the migration.
+  PERFORM pg_catalog.pg_current_xact_id();
+
   SELECT EXISTS (
     SELECT 1 FROM pg_catalog.pg_replication_slots
      WHERE slot_type = 'logical' AND database = current_database()

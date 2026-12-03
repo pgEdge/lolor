@@ -213,6 +213,8 @@ migration interacts with replication:
   that Spock cannot suppress; that is a slot of another output plugin, or
   any logical slot when Spock is absent. Subscribers would otherwise
   decode the migration as ordinary row changes.
+- A logical replication slot created while a migration runs waits for the
+  migration to commit and does not decode it.
 - Native large objects are never replicated, so run the migration on each
   node that holds native large objects, and connect to that node directly.
   The functions refuse to run inside an apply worker.
