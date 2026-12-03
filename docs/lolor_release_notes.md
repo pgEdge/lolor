@@ -245,6 +245,10 @@ the extension:
 - The drop is refused while any object remains in lolor storage; run
   `lolor.migrate_to_native()` first. Earlier versions dropped the lolor
   tables and silently discarded every object in them.
+- The drop is also refused while `lolor.pg_largeobject` or
+  `lolor.pg_largeobject_description` holds rows that belong to no object,
+  as happens after `lolor.pg_largeobject_metadata` is emptied by hand;
+  delete those rows first.
 - The event trigger restores the native `pg_catalog.lo_*` function names
   and does not move data. The trigger now also fires for `DROP SCHEMA` and
   `DROP OWNED`.
