@@ -274,6 +274,14 @@ the extension:
   does that rename: if the trigger is disabled, nothing is renamed, the
   drop warns, and the `pg_catalog.lo_*_orig` functions have to be renamed
   back by hand.
+- Under `lolor.allow_unsafe_drop`, a rename that fails stops the drop, so
+  the database is left as it was and the drop can be tried again. Only the
+  native large object functions are renamed back; a built-in function that
+  merely ends in `_orig` is left alone. If the rename keeps failing,
+  something else holds a name the drop needs. Remove or rename it and
+  retry, or, with the setting still on, disable the `lo_on_drop_extension`
+  event trigger, drop, and rename the `pg_catalog.lo*_orig` functions back
+  by hand, `loread_orig` and `lowrite_orig` included.
 
 ### Security
 
@@ -329,8 +337,10 @@ This release also contains the following changes:
   dangling reference. `fix_orphans()` reassigns objects of dropped owners,
   replaces the old owner in the ACL as `REASSIGN OWNED` does so that grants
   made by the old owner survive, and drops entries that still name a missing
-  role. `fix_orphans()` requires superuser and returns the number of objects
-  changed.
+  role. `fix_orphans()` requires superuser, refuses a role that does not
+  exist, and returns the number of objects changed. An ACL whose entries
+  are all removed stays empty, so the owner does not get the default
+  privileges back.
 - `lolor.enable()` and `lolor.disable()` refuse while any other client
   session is connected to the database, since a renamed function keeps its
   OID and other sessions cannot be made to see the switch. The check takes
@@ -342,7 +352,9 @@ This release also contains the following changes:
   client session, so replicated DDL cannot execute them inside an apply
   worker.
 - `CREATE EXTENSION lolor` has the same requirements as `lolor.enable()`,
-  since the install script renames the native functions the same way.
+  since the install script renames the native functions the same way. That
+  includes `CREATE EXTENSION ... CASCADE` for an extension that requires
+  lolor.
 - Single-user mode is exempt from the session check.
 - The new superuser setting `lolor.allow_other_sessions` lets
   `CREATE EXTENSION lolor`, `lolor.enable()`, `lolor.disable()`, the
@@ -354,10 +366,18 @@ This release also contains the following changes:
   reconnect, instead of silently using the store that is no longer in use.
   The calls and the switch also take a lock against each other, so the
   switch waits for transactions that are using large objects.
+- The switch, meaning `CREATE EXTENSION lolor`, `lolor.enable()`,
+  `lolor.disable()`, the migrations and the drop of an enabled lolor,
+  refuses if a prepared transaction that used large objects is pending when
+  it starts. A transaction prepared while the switch is already waiting
+  makes it wait until `COMMIT PREPARED` or `ROLLBACK PREPARED`, or until
+  `lock_timeout` ends the wait.
 - Test coverage is expanded. New TAP tests cover dump and restore,
   streaming and logical replication, standby promotion, file privileges,
   the drop paths, migration fidelity and locking, cross-node OID
-  collisions and version skew. New regression tests cover `lo_lseek`,
+  collisions, version skew, other connected sessions, the unsafe drop with
+  another session connected, and a logical replication slot created during
+  a migration. New regression tests cover `lo_lseek`,
   `lo_tell`, `lo_truncate`, the 64-bit interface, sparse objects, comment
   round trips, `pg_shdepend` restoration, permission enforcement, the
   orphan helpers and name squatting. The regression suite runs on a
