@@ -272,7 +272,7 @@ the extension:
   installed again; sessions that were already connected must reconnect
   before they use large objects. The `lo_on_drop_extension` event trigger
   does that rename: if the trigger is disabled, nothing is renamed, the
-  drop warns, and the `pg_catalog.lo_*_orig` functions have to be renamed
+  drop warns, and the `pg_catalog.lo*_orig` functions have to be renamed
   back by hand.
 - Under `lolor.allow_unsafe_drop`, a rename that fails stops the drop, so
   the database is left as it was and the drop can be tried again. Only the
