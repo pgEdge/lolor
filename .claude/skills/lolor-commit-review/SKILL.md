@@ -18,10 +18,11 @@ in `REVIEW.md` at the repository root. That file is the one place the review
 rules live, so a review by hand, in a session or from the hook applies the
 same ones. The hook appends the committed `REVIEW.md` after this text; in a
 session, read the committed copy too, with `git show HEAD:REVIEW.md`, so a
-commit that changes the rules is judged by the ones in force before it. The
-staged copy serves only a repository's first commit. A branch that does not
-carry the file yet is still reviewed: say in the summary that it is missing,
-and judge the change by the correctness of what it does.
+commit that changes the rules is judged by the ones in force before it. A
+`REVIEW.md` that is only staged is part of the change, never the rules, also
+in a repository's first commit. A branch that does not carry the file yet is
+still reviewed: say in the summary that it is missing, and judge the change
+by the correctness of what it does.
 
 ## What you get
 
@@ -55,9 +56,12 @@ snapshot section below. Collect the change yourself with Bash: the staged diff
 (`git diff --cached --no-renames --name-status`), the branch and base, and
 the message if one is proposed. Read the index, not the working tree, which
 may hold unstaged edits: write it out with
-`git checkout-index -a --prefix=<tmp>/` (add `--ignore-skip-worktree-bits`
-on git 2.35 or later for a sparse checkout) and read there, or read one file
-with `git show :<path>`. Before reading anything under `<tmp>`, remove the
+`git --attr-source=$(git hash-object -t tree /dev/null) -c core.autocrlf=false
+checkout-index -a --prefix=<tmp>/` and read there, or read one file with
+`git show :<path>`. `--attr-source` with the empty tree makes git write the
+bytes that are committed, with no checkout conversion; git before 2.40 does
+not have it, so leave it out there. Add `--ignore-skip-worktree-bits` on git
+2.35 or later for a sparse checkout. Before reading anything under `<tmp>`, remove the
 symbolic links from it with `find <tmp> -type l -exec rm -f {} +`, since a
 staged link can point at a file outside it; `git ls-files -s` shows the links
 as mode 120000 and `git show :<path>` prints a link's target. Then apply the
@@ -69,7 +73,10 @@ checklist in the committed `REVIEW.md` and print the same output.
 a global git hook dispatcher that, on commit-msg, runs the
 `<name>-commit-review` skill matching the origin repository's name, so this
 one runs for lolor and a sibling skill runs for spock or ace. Other hook names
-and other repositories keep their own hooks.
+and other repositories keep their own hooks. A repository under another
+name, or with no origin, names its skill with `git config commitReview.skill
+<name>`, and `git config commitReview.skill none` keeps a repository that
+only shares the name out.
 
 Per-commit review is opt-in and off by default, so an ordinary commit costs
 nothing once the hook is installed. Turn it on persistently with `git config

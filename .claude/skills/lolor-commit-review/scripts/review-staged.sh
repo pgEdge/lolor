@@ -101,7 +101,10 @@ if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then
 fi
 
 # Nothing staged (an amend with no change, an empty commit): nothing to review.
-if git diff --cached --quiet --no-ext-diff; then
+# --ignore-submodules=none, here and in every diff below: with
+# diff.ignoreSubmodules set, a commit that moves a submodule would otherwise
+# look empty, or leave the submodule out of the file list and the diff.
+if git diff --cached --ignore-submodules=none --quiet --no-ext-diff; then
     exit 0
 fi
 
@@ -134,7 +137,7 @@ for cand in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin \
     fi
 done
 
-files="$(git -c core.quotepath=off diff --cached --no-renames --no-ext-diff --name-status)"
+files="$(git -c core.quotepath=off diff --cached --ignore-submodules=none --no-renames --no-ext-diff --name-status)"
 if [ -n "$msgfile" ] && [ -f "$msgfile" ]; then
     message="$(cat "$msgfile")"
 else
@@ -164,8 +167,9 @@ fi
 # The git-lfs filter is off for the snapshot: the reviewer reads the pointer
 # that is in the index, so an object that is not here does not refuse the
 # commit and a large one is not copied for every review.  git ignores the
-# smudge setting when a process filter is set, so both are cleared.  Any
-# other required filter still runs and refuses the commit if it fails.
+# smudge setting when a process filter is set, so both are cleared.  Where
+# git has no --attr-source (see below), any other required filter still
+# runs and refuses the commit if it fails.
 # --ignore-skip-worktree-bits: in a sparse checkout the index still holds
 # every file, and the reviewer needs all of them for context.  git before
 # 2.35 does not have the option, so it is used only where it exists.
@@ -173,7 +177,21 @@ ignore_swt=""
 if git checkout-index -h 2>&1 | grep -q -- '--ignore-skip-worktree-bits'; then
     ignore_swt="--ignore-skip-worktree-bits"
 fi
-if ! git -c filter.lfs.process= -c filter.lfs.smudge= -c filter.lfs.required=false \
+# The snapshot must hold the bytes that are committed.  checkout-index
+# converts files as a checkout would (working-tree-encoding, eol, ident,
+# filters), so the attributes are read from the empty tree, which has none,
+# and autocrlf is turned off.  That leaves out every attribute staged or
+# checked out in the repository.  The committer's own attributes, from
+# core.attributesFile and .git/info/attributes, still apply.  git before
+# 2.40 has no --attr-source; there the snapshot is written as a checkout
+# would write it.
+empty_tree="$(git hash-object -t tree /dev/null)"
+attr_source=""
+if git --attr-source="$empty_tree" rev-parse --git-dir >/dev/null 2>&1; then
+    attr_source="--attr-source=$empty_tree"
+fi
+if ! git $attr_source -c core.autocrlf=false \
+        -c filter.lfs.process= -c filter.lfs.smudge= -c filter.lfs.required=false \
         checkout-index -a $ignore_swt --prefix="$snapshot/"; then
     echo "$SKILL_NAME: writing the index snapshot failed; commit refused" >&2
     exit 1
@@ -197,15 +215,16 @@ done)"
 # The checklist is REVIEW.md at the repository root, kept with the code
 # rather than in the skill so one text serves the hook, a session and a
 # review by hand.  The committed copy is used, so a change to REVIEW.md is
-# reviewed under the rules in force before it; the index copy serves only
-# the first commit of a repository.  A repository without one gets the
-# SKILL.md text alone.
-if git rev-parse -q --verify HEAD >/dev/null 2>&1; then
-    guide="$(git show HEAD:REVIEW.md 2>/dev/null)"
-else
-    guide="$(git show :REVIEW.md 2>/dev/null)"
-fi
-{
+# reviewed under the rules in force before it.  A REVIEW.md that is only
+# staged is part of the change under review and is never used as the rules,
+# also in the first commit of a repository.  A repository without a
+# committed one gets the SKILL.md text alone.
+guide="$(git show HEAD:REVIEW.md 2>/dev/null || true)"
+# In a subshell with set -e, so that any failed write in it counts, not only
+# the last one.  The status is tested on a line of its own: a shell ignores
+# set -e in a subshell that is the left side of || or the condition of if.
+(
+    set -e
     cat "$SKILL_FILE"
     if [ -n "$guide" ]; then
         printf '\n\n%s\n' "$guide"
@@ -220,11 +239,21 @@ fi
         printf '## Symbolic links in the index\n\nThese are not in the snapshot, so nothing is read through them.  Each is shown with the target the index records.\n\n```\n%s\n```\n\n' "$links"
     fi
     printf '## Staged diff (20 lines of context)\n\n'
-} > "$prompt_file"
+) > "$prompt_file"
+[ $? -eq 0 ] || prompt_failed=1
+
+# A prompt that could not be written in full, for example on a full disk,
+# would have the reviewer approve a part of the change.  Every write to it
+# is checked, and a failed one refuses the commit.
+refuse_prompt() {
+    echo "$SKILL_NAME: the prompt for the reviewer could not be written; commit refused" >&2
+    exit 1
+}
+[ -z "${prompt_failed:-}" ] || refuse_prompt
 
 used=0
 # LC_ALL=C: BSD tr stops at a byte that is invalid in a UTF-8 locale.
-git diff --cached --no-renames --name-only -z > "$work/names"
+git diff --cached --ignore-submodules=none --no-renames --name-only -z > "$work/names"
 entries=$(LC_ALL=C tr -dc '\000' < "$work/names" | wc -c)
 lines=$(LC_ALL=C tr '\0' '\n' < "$work/names" | wc -l)
 if [ "$entries" -ne "$lines" ]; then
@@ -235,7 +264,7 @@ fi
 # name-status record is a status then a path; NUL is turned into a newline,
 # as above, since no staged path holds one (checked just now), and BSD awk
 # cannot split on NUL.
-git diff --cached --no-renames --name-status -z \
+git diff --cached --ignore-submodules=none --no-renames --name-status -z \
     | LC_ALL=C tr '\0' '\n' \
     | awk 'NR%2==1{s=$0;next} s=="D"{print}' > "$work/deleted"
 LC_ALL=C tr '\0' '\n' < "$work/names" | while IFS= read -r f; do
@@ -246,18 +275,18 @@ LC_ALL=C tr '\0' '\n' < "$work/names" | while IFS= read -r f; do
     # from a -diff attribute staged in the commit (--text).  Whether the
     # content is binary is decided from the diff itself: one with a NUL
     # byte is listed as binary rather than included.
-    git --literal-pathspecs -c core.quotepath=off diff --cached --no-renames \
-        --no-ext-diff --no-textconv --text -U20 --no-color -- "$f" > "$work/one.diff"
+    git --literal-pathspecs -c core.quotepath=off diff --cached --ignore-submodules=none --no-renames \
+        --no-ext-diff --no-textconv --text -U20 --no-color -- "$f" > "$work/one.diff" || exit 3
     n=$(wc -c < "$work/one.diff")
     binary=0
     [ "$(LC_ALL=C tr -d '\000' < "$work/one.diff" | wc -c)" -ne "$n" ] && binary=1
     if [ "$n" -eq 0 ]; then
-        printf '%s\n' "$f" >> "$prompt_file.unsupplied"
+        printf '%s\n' "$f" >> "$prompt_file.unsupplied" || exit 3
         continue
     fi
     if [ "$binary" -eq 0 ] && [ $((used + n)) -le "$MAX_DIFF_BYTES" ]; then
-        d="$(cat "$work/one.diff")"
-        printf '```diff\n%s\n```\n\n' "$d" >> "$prompt_file"
+        d="$(cat "$work/one.diff")" || exit 3
+        printf '```diff\n%s\n```\n\n' "$d" >> "$prompt_file" || exit 3
         used=$((used + n))
         continue
     fi
@@ -279,25 +308,28 @@ LC_ALL=C tr '\0' '\n' < "$work/names" | while IFS= read -r f; do
         *)
             if ! mkdir -p "$before/$(dirname "$f")" 2>/dev/null \
                     || ! git cat-file blob "HEAD:$f" > "$before/$f" 2>/dev/null; then
-                printf '%s\n' "$f" >> "$prompt_file.unsupplied"
+                printf '%s\n' "$f" >> "$prompt_file.unsupplied" || exit 3
                 continue
             fi
             kind="${kind:+$kind; }pre-image under before/" ;;
     esac
-    printf '%s%s\n' "$f" "${kind:+ ($kind)}" >> "$prompt_file.omitted"
+    printf '%s%s\n' "$f" "${kind:+ ($kind)}" >> "$prompt_file.omitted" || exit 3
 done
+[ $? -ne 3 ] || refuse_prompt
 if [ -f "$prompt_file.unsupplied" ]; then
     echo "$SKILL_NAME: a staged change could not be supplied to the reviewer (a path with a newline, or a file whose pre-image could not be read); commit refused" >&2
     sed 's/^/  /' "$prompt_file.unsupplied" >&2
     exit 1
 fi
 if [ -f "$prompt_file.omitted" ]; then
-    {
+    (
+        set -e
         printf '## Files whose diff is not included (too large or binary)\n\n'
         printf 'Read the staged version of a file from the snapshot.  A line marked "pre-image under before/" has the version the commit replaces or deletes at the same path under %s; compare the two to see what the commit drops.\n\n```\n' "$before"
         cat "$prompt_file.omitted"
         printf '```\n'
-    } >> "$prompt_file"
+    ) >> "$prompt_file"
+    [ $? -eq 0 ] || refuse_prompt
 fi
 
 echo "$SKILL_NAME: reviewing with $MODEL, timeout $TIMEOUT_SECS s, budget $MAX_DIFF_BYTES bytes ... (report: $report)" >&2

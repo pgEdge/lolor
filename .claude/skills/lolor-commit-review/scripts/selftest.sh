@@ -63,16 +63,21 @@ git config --global filter.lfs.required true
 printf '#!/bin/sh\ntouch "%s/lfs-ran"\nexit 1\n' "$T" > "$T/bin/lfs-fails"
 chmod +x "$T/bin/lfs-fails"
 
-# A global hooks directory that was already configured, with one hook.
+# A global hooks directory that was already configured, with one hook, and
+# with one of the hooks that replace a step of git.
 mkdir -p "$T/oldhooks"
 printf '#!/bin/sh\necho OLD-GLOBAL-PRE-COMMIT\n' > "$T/oldhooks/pre-commit"
-chmod +x "$T/oldhooks/pre-commit"
+printf '#!/bin/sh\nexit 0\n' > "$T/oldhooks/push-to-checkout"
+chmod +x "$T/oldhooks/pre-commit" "$T/oldhooks/push-to-checkout"
 git config --global core.hooksPath "~/../oldhooks"
 
 sh "$SKILL_DIR/scripts/install-hook.sh" >/dev/null
 [ "$(git config --global core.hooksPath)" = "$HOME/.config/git/hooks" ] || fail "core.hooksPath not set"
 [ "$(cat "$HOME/.config/git/hooks/previous-hooks-path")" = "$HOME/../oldhooks" ] || fail "previous hooks path not recorded or not expanded"
 pass "install records the previous global hooks path with tilde expanded"
+[ "$HOME/.config/git/hooks/push-to-checkout" -ef "$T/oldhooks/push-to-checkout" ] || fail "the previous push-to-checkout is not linked"
+[ ! -e "$HOME/.config/git/hooks/proc-receive" ] || fail "a proc-receive hook appeared from nowhere"
+pass "a push-to-checkout hook of the previous global directory is still found by git"
 
 # The dispatcher is renamed into place, so a reinstall gives it a new inode
 # and a hook that is running keeps the file it started with; no temporary
@@ -93,13 +98,15 @@ printf '#!/bin/sh\necho LOCAL-PRE-COMMIT\n' > .git/hooks/pre-commit
 printf '#!/bin/sh\necho LOCAL-COMMIT-MSG\n' > .git/hooks/commit-msg
 chmod +x .git/hooks/pre-commit .git/hooks/commit-msg
 
-# The previously configured global directory's hook runs, with the local ones.
+# The previously configured global directory's hook runs.  The repository's
+# own hooks do not: with a global hooks directory git did not run them
+# before the install either.
 printf 'zero\n' > z.txt
 git add z.txt
 out="$(STUB_VERDICT=APPROVE git commit -q -m 'Zero.' 2>&1)" || fail "first commit refused: $out"
 echo "$out" | grep -q OLD-GLOBAL-PRE-COMMIT || fail "previous global pre-commit did not run"
-echo "$out" | grep -q LOCAL-PRE-COMMIT || fail "local pre-commit did not run"
-pass "the previous global hooks directory is chained"
+echo "$out" | grep -q LOCAL-PRE-COMMIT && fail "the local pre-commit ran although a global hooks directory was in use"
+pass "the previous global hooks directory is chained, and local hooks stay off as before"
 
 # Per-commit review is opt-in; turn it on for the checks that follow.  The
 # default-off behaviour is checked at the end.
@@ -109,7 +116,9 @@ git config --global "$NAME.commitReview" true
 # and a relative symlink there still resolves after the move.
 printf '#!/bin/sh\necho IN-PLACE-POST-COMMIT\n' > "$HOME/.config/git/hooks/post-commit.real"
 chmod +x "$HOME/.config/git/hooks/post-commit.real"
-rm -f "$HOME/.config/git/hooks/previous-hooks-path"
+# From here on, as on a machine that had no global hooks directory: the
+# repository's own hooks run.
+rm -f "$HOME/.config/git/hooks/previous-hooks-path" "$HOME/.config/git/hooks/local-hooks-off"
 mv "$HOME/.config/git/hooks/post-commit.real" "$HOME/.config/git/hooks/post-commit"
 # The hooks directory itself sits behind a symlinked ancestor of another
 # depth, as dotfiles layouts do, and the relative link is written for the
@@ -175,8 +184,8 @@ grep -q '^REVIEW-GUIDE-TWO$' "$STUB_PROMPT" && fail "the staged REVIEW.md replac
 grep -q '^+REVIEW-GUIDE-TWO$' "$STUB_PROMPT" || fail "the staged edit to REVIEW.md is missing from the diff"
 pass "the committed REVIEW.md is appended to the prompt and a staged edit to it is only diffed"
 
-# The first commit of a repository has no HEAD, so the staged REVIEW.md is
-# the only copy and is used.
+# The first commit of a repository has no HEAD.  Its staged REVIEW.md is part
+# of the change under review, so it is diffed and not used as the rules.
 F="$T/first/$NAME"
 git init -q "$F"
 cd "$F"
@@ -184,8 +193,32 @@ git remote add origin "https://github.invalid/someone/$NAME.git"
 printf '# Reviewing a change\n\nREVIEW-GUIDE-FIRST\n' > REVIEW.md
 git add REVIEW.md
 STUB_VERDICT=APPROVE git commit -q -m 'Initial.' >/dev/null 2>&1 || fail "initial commit refused"
-grep -q '^REVIEW-GUIDE-FIRST$' "$STUB_PROMPT" || fail "the staged REVIEW.md was not used for the initial commit"
-pass "an initial commit uses the staged REVIEW.md"
+grep -q '^REVIEW-GUIDE-FIRST$' "$STUB_PROMPT" && fail "the staged REVIEW.md was used as the rules for the initial commit"
+grep -q '^+REVIEW-GUIDE-FIRST$' "$STUB_PROMPT" || fail "the staged REVIEW.md is missing from the diff of the initial commit"
+pass "an initial commit does not take its rules from the staged REVIEW.md"
+
+# A repository under another name is reviewed once it names the skill, and
+# one that only shares the name is left alone once it says none.
+E="$T/enrol/renamed-fork"
+git init -q "$E"
+cd "$E"
+git remote add origin "https://github.invalid/someone/renamed-fork.git"
+printf 'e\n' > e.txt
+git add e.txt
+STUB_VERDICT=REJECT git commit -q -m 'Other name.' >/dev/null 2>&1 || fail "a repository under another name was reviewed"
+printf 'e2\n' > e.txt
+git add e.txt
+git config commitReview.skill "$(printf '%s' "$NAME" | tr 'a-z' 'A-Z')"
+if STUB_VERDICT=REJECT git commit -q -m 'Enrolled.' >/dev/null 2>&1; then
+    fail "commitReview.skill did not route the commit to the reviewer"
+fi
+cd "$F"
+printf 'f2\n' > f.txt
+git add f.txt
+git config commitReview.skill none
+STUB_VERDICT=REJECT git commit -q -m 'Opted out.' >/dev/null 2>&1 || fail "commitReview.skill none did not keep the repository out"
+git config --unset commitReview.skill
+pass "commitReview.skill routes a repository to a skill in any letter case, and none keeps it out"
 cd "$R"
 
 printf 'two\n' > a.txt
@@ -402,11 +435,62 @@ echo "$out" | grep -q 'contains a newline' || fail "refused for another reason: 
 git rm -q --cached -- "$nl_name" && rm -f "$nl_name"
 pass "a staged path with a newline refuses the commit"
 
-# Unsetting the global hooks path and reinstalling drops the stale record.
+# The snapshot holds the committed bytes, not what a checkout would write:
+# an eol attribute staged in the same commit does not turn LF into CRLF.
+printf 'a.txt text eol=crlf\n' > .gitattributes
+printf 'raw\n' > a.txt
+git add .gitattributes a.txt 2>/dev/null
+STUB_VERDICT=APPROVE git commit -q -m 'Attributes.' >/dev/null 2>&1 || fail "commit with an eol attribute refused"
+if git --attr-source="$(git hash-object -t tree /dev/null)" rev-parse --git-dir >/dev/null 2>&1; then
+    [ "$(wc -c < "$STUB_PROMPT.a.txt" | tr -d ' ')" = 4 ] || fail "the snapshot was converted as a checkout would be"
+    pass "the snapshot holds the committed bytes, whatever the attributes say"
+else
+    pass "this git has no --attr-source; the raw snapshot is not checked"
+fi
+git rm -q --cached .gitattributes && rm -f .gitattributes
+
+# A prompt that cannot be written in full refuses the commit.  Here the first
+# write of the prompt fails: a cat that cannot read the skill text.
+mkdir -p "$T/nocat"
+real_cat="$(command -v cat)"
+printf '#!/bin/sh\ncase "$1" in */SKILL.md) exit 1 ;; esac\nexec "%s" "$@"\n' "$real_cat" > "$T/nocat/cat"
+chmod +x "$T/nocat/cat"
+printf 'nocat\n' > a.txt
+git add a.txt
+if out="$(PATH="$T/nocat:$PATH" STUB_VERDICT=APPROVE git commit -q -m 'No cat.' 2>&1)"; then
+    fail "a prompt without the skill text was sent to the reviewer"
+fi
+echo "$out" | grep -q 'could not be written' || fail "refused for another reason: $out"
+pass "a prompt that could not be written in full refuses the commit"
+
+# A submodule that moves is in the file list and the diff, also with
+# diff.ignoreSubmodules set.
+git init -q "$T/sub"
+( cd "$T/sub" && printf 's1\n' > s.txt && git add s.txt \
+  && git -c core.hooksPath=/dev/null commit -q -m 'Sub one.' )
+git -c protocol.file.allow=always -c core.hooksPath=/dev/null submodule --quiet add "$T/sub" sub >/dev/null 2>&1 \
+    || fail "test setup: could not add a submodule"
+STUB_VERDICT=APPROVE git commit -q -m 'Submodule.' >/dev/null 2>&1 || fail "commit adding a submodule refused"
+( cd sub && printf 's2\n' > s.txt && git add s.txt \
+  && git -c core.hooksPath=/dev/null commit -q -m 'Sub two.' )
+git config --global diff.ignoreSubmodules all
+git add sub
+: > "$STUB_PROMPT"
+STUB_VERDICT=APPROVE git commit -q -m 'Move the submodule.' >/dev/null 2>&1 || fail "commit moving a submodule refused"
+git config --global --unset diff.ignoreSubmodules
+grep -q 'Subproject commit' "$STUB_PROMPT" || fail "a submodule that moved is missing from the prompt with diff.ignoreSubmodules set"
+pass "a submodule that moves is reviewed, whatever diff.ignoreSubmodules says"
+
+# Unsetting the global hooks path and reinstalling drops the stale record,
+# and the link to a push-to-checkout hook of that directory with it.
 printf '%s\n' "$T/gone" > "$HOME/.config/git/hooks/previous-hooks-path"
+ln -sf "$T/gone/push-to-checkout" "$HOME/.config/git/hooks/push-to-checkout"
+printf 'push-to-checkout\n' > "$HOME/.config/git/hooks/linked-hooks"
 git config --global --unset core.hooksPath
 sh "$SKILL_DIR/scripts/install-hook.sh" >/dev/null
 [ ! -e "$HOME/.config/git/hooks/previous-hooks-path" ] || fail "stale previous-hooks-path kept after reinstall"
+[ ! -e "$HOME/.config/git/hooks/local-hooks-off" ] || fail "local hooks stay off after the global hooks path was unset"
+[ ! -L "$HOME/.config/git/hooks/push-to-checkout" ] || fail "the link to the old push-to-checkout outlived its directory's record"
 pass "a stale previous hooks path is removed on reinstall"
 
 printf 'skip\n' > a.txt
@@ -475,5 +559,51 @@ fi
 env "$SKIP_VAR=on" STUB_VERDICT=APPROVE git commit -q -m 'On.' >/dev/null 2>&1 || fail "$SKIP_VAR=on refused an approved commit"
 git config --unset "$NAME.commitReview"
 pass "per-commit review is off by default, and $SKIP_VAR=on or COMMIT_REVIEW=on turns it on for one commit"
+
+# A first install over a global hooks directory that is the hooks directory
+# itself, with the user's own hook in it: git did not run the repositories'
+# own hooks there, and it must not start to.
+H2="$T/home2"
+mkdir -p "$H2/.config/git/hooks"
+printf '#!/bin/sh\necho IN-PLACE-GLOBAL-PRE-COMMIT\n' > "$H2/.config/git/hooks/pre-commit"
+chmod +x "$H2/.config/git/hooks/pre-commit"
+(
+    HOME="$H2" XDG_CONFIG_HOME="$H2/.config" CLAUDE_SKILLS_DIR="$H2/.claude/skills"
+    export HOME XDG_CONFIG_HOME CLAUDE_SKILLS_DIR
+    git config --global core.hooksPath "$H2/.config/git/hooks"
+    sh "$SKILL_DIR/scripts/install-hook.sh" >/dev/null || exit 1
+    [ -e "$H2/.config/git/hooks/local-hooks-off" ] || exit 2
+    [ -x "$H2/.config/git/hooks/previous/pre-commit" ] || exit 3
+    sh "$SKILL_DIR/scripts/install-hook.sh" >/dev/null || exit 4
+    [ -e "$H2/.config/git/hooks/local-hooks-off" ] || exit 5
+) || fail "first install over an in-place global hooks directory (step $?)"
+pass "an in-place global hooks directory keeps the local hooks off, also after a reinstall"
+
+# An install made before local-hooks-off existed, over another global hooks
+# directory: a reinstall turns the local hooks off, as they were before the
+# first install.
+H3="$T/home3"
+mkdir -p "$H3/oldglobal"
+printf '#!/bin/sh\necho H3-GLOBAL-PRE-COMMIT\n' > "$H3/oldglobal/pre-commit"
+chmod +x "$H3/oldglobal/pre-commit"
+(
+    HOME="$H3" XDG_CONFIG_HOME="$H3/.config" CLAUDE_SKILLS_DIR="$H3/.claude/skills"
+    export HOME XDG_CONFIG_HOME CLAUDE_SKILLS_DIR
+    git config --global core.hooksPath "$H3/oldglobal"
+    sh "$SKILL_DIR/scripts/install-hook.sh" >/dev/null || exit 1
+    # as the earlier revision left it
+    rm -f "$H3/.config/git/hooks/local-hooks-off"
+    sh "$SKILL_DIR/scripts/install-hook.sh" >/dev/null || exit 2
+    [ -e "$H3/.config/git/hooks/local-hooks-off" ] || exit 3
+    git init -q "$H3/repo" && cd "$H3/repo" || exit 4
+    printf '#!/bin/sh\necho H3-LOCAL-PRE-COMMIT\n' > .git/hooks/pre-commit
+    chmod +x .git/hooks/pre-commit
+    printf 'x\n' > x.txt && git add x.txt
+    out="$(git commit -q -m 'X.' 2>&1)" || exit 5
+    echo "$out" | grep -q H3-GLOBAL-PRE-COMMIT || exit 6
+    echo "$out" | grep -q H3-LOCAL-PRE-COMMIT && exit 7
+    exit 0
+) || fail "reinstall over an install without local-hooks-off (step $?)"
+pass "a reinstall over an older install turns the local hooks off when a global directory was recorded"
 
 echo "all passed"
