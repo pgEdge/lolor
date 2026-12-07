@@ -273,15 +273,21 @@ would succeed, but the other side would keep sending or expecting rows for
 tables this node no longer has. Disabling a subscription is not enough:
 the check looks at which replication sets, publications and subscriptions
 include the tables, not at whether replication is running. Take the tables
-out of replication instead, which leaves replication of every other table
-in place.
+out of replication instead. With spock this leaves replication of every
+other table in place. With native logical replication, step 4 drops the
+subscriptions that point at the node, which stops replication of their
+other tables too until they are created again.
 
 Plan a maintenance window. Both the migration and the drop refuse to run
 while any other client session is connected to the database, so the
 applications have to be stopped anyway. Then work in this order:
 
 1. Disconnect every application from the database on every node, and let
-   replication catch up. Then confirm the nodes agree:
+   replication catch up. From here until every node has finished, make no
+   large object changes on any node, from an administrator's session
+   either: once the tables leave replication, a change made on one node no
+   longer reaches the others, and the nodes would migrate different data.
+   Then confirm the nodes agree:
 
    ```sql
    SELECT * FROM lolor.digest();   -- run on every node; the output must match
@@ -341,7 +347,10 @@ applications have to be stopped anyway. Then work in this order:
    other than spock's exists in the database, and a native subscription
    keeps its slot on the publisher even when refreshed or disabled. Drop
    the native subscriptions that point at the node, which removes their
-   slots, before migrating there.
+   slots, before migrating there. Create them again once every node has
+   finished. If nothing changed the published tables while the
+   applications were stopped, `WITH (copy_data = false)` avoids copying
+   their data a second time.
 
    Where a connection that never uses large objects is always present,
    such as an HA manager's, a superuser can set
