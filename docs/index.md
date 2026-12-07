@@ -298,10 +298,13 @@ applications have to be stopped anyway. Then work in this order:
    other than spock's exists in the database, and a native subscription
    keeps its slot on the publisher even when refreshed or disabled. Drop
    the native subscriptions that point at the node, which removes their
-   slots, before migrating there. Create them again once every node has
-   finished. If nothing changed the published tables while the
-   applications were stopped, `WITH (copy_data = false)` avoids copying
-   their data a second time.
+   slots, before migrating there. Keep the applications disconnected until
+   every node has finished and the subscriptions are created again, and
+   create them `WITH (copy_data = false)`: the subscriber already holds the
+   data, so the default copy would fail on a duplicate key or add the rows
+   a second time. A change made to a published table while its
+   subscription was gone does not reach the subscriber; bring that table
+   back in line by hand before replication resumes.
 
    Where a connection that never uses large objects is always present,
    such as an HA manager's, a superuser can set
