@@ -270,10 +270,18 @@ same objects.
 In a replicated cluster the lolor tables are published, subscribed, or both,
 and the drop is refused while any of that is still true: the drop itself
 would succeed, but the other side would keep sending or expecting rows for
-tables this node no longer has. Unwind replication first, in this order:
+tables this node no longer has. Disabling a subscription is not enough:
+the check looks at which replication sets, publications and subscriptions
+include the tables, not at whether replication is running. Take the tables
+out of replication instead, which leaves replication of every other table
+in place.
 
-1. Stop creating and changing large objects on every node, and let
-   replication drain. Then confirm the nodes agree:
+Plan a maintenance window. Both the migration and the drop refuse to run
+while any other client session is connected to the database, so the
+applications have to be stopped anyway. Then work in this order:
+
+1. Disconnect every application from the database on every node, and let
+   replication catch up. Then confirm the nodes agree:
 
    ```sql
    SELECT * FROM lolor.digest();   -- run on every node; the output must match
@@ -317,14 +325,16 @@ tables this node no longer has. Unwind replication first, in this order:
    ```
 
    From here no node publishes the tables and no subscription expects
-   changes for them, so the order of the per-node steps below does not
-   matter.
+   changes for them, so the order in which the nodes finish the last step
+   does not matter.
 
-4. Migrate the data out on every node, connecting to each node directly;
-   with spock the migration runs in repair mode and is not replicated:
+4. On each node, connecting to it directly as the only client session,
+   migrate the data out and drop the extension. With spock the migration
+   runs in repair mode and is not replicated:
 
    ```sql
    SELECT lolor.migrate_to_native();
+   DROP EXTENSION lolor;
    ```
 
    The migration refuses while a logical replication slot of any plugin
@@ -333,16 +343,14 @@ tables this node no longer has. Unwind replication first, in this order:
    the native subscriptions that point at the node, which removes their
    slots, before migrating there.
 
-5. Drop the extension on each node, connecting to each node directly, with
-   no other client session connected to the database:
+   Where a connection that never uses large objects is always present,
+   such as an HA manager's, a superuser can set
+   `lolor.allow_other_sessions = on` in the session that runs these
+   statements; see [Limitations](#limitations).
 
-   ```sql
-   DROP EXTENSION lolor;
-   ```
-
-Without replication there is a single node: stop large object use, run
-`lolor.migrate_to_native()`, and drop the extension, with the same
-single-session requirement while lolor is enabled.
+Without replication there is a single node: disconnect the applications,
+then run `lolor.migrate_to_native()` and `DROP EXTENSION lolor` as the only
+client session.
 
 ### Security
 
