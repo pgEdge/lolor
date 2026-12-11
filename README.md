@@ -80,6 +80,53 @@ SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_metadata');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_description');
 ```
 
+#### Adding a node to a cluster that uses lolor
+
+Create the extension on the new node before it joins the cluster. Add lolor
+to `shared_preload_libraries` there, give the node its own `lolor.node`
+value, and run `CREATE EXTENSION lolor` in the database. Leave the lolor
+tables empty; the initial synchronization copies the large objects into
+them.
+
+Do not leave it to the structure synchronization to create the extension.
+Spock replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a
+restore session, while the session that adds the node is still connected,
+and lolor refuses:
+
+```
+ERROR:  cannot create the lolor extension while other sessions are connected to the database
+```
+
+The subscription then fails to initialize and the node is not added. On a
+node that already has the extension the same statement does nothing.
+
+The Spock 5.0 `add_node` procedure refuses a new node that has lolor
+installed, up to the release that fixes
+[spock issue 816](https://github.com/pgEdge/spock/issues/816). With an earlier
+release, leave the extension out and allow other sessions on the new node
+for the time of the join. The setting applies to every session, so the
+restore session picks it up:
+
+```sql
+ALTER SYSTEM SET lolor.allow_other_sessions = on;
+SELECT pg_reload_conf();
+```
+
+Reset it when the node has joined:
+
+```sql
+ALTER SYSTEM RESET lolor.allow_other_sessions;
+SELECT pg_reload_conf();
+```
+
+After the join, check that the lolor tables are in a replication set on the
+new node, and add them as shown above if they are not. Large objects created
+on the new node do not reach the other nodes otherwise:
+
+```sql
+SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
+```
+
 ### Migrating large objects
 
 Migration is a manual step in both directions. Dropping the extension never
