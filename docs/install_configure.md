@@ -59,6 +59,12 @@ value, and run `CREATE EXTENSION lolor` in the database. Leave the lolor
 tables empty; the initial synchronization copies the large objects into
 them.
 
+`add_node` subscribes the new node to the `default`, `default_insert_only`
+and `ddl_sql` replication sets. On the node it copies from, the lolor tables
+must be in one of them, or the initial synchronization does not copy the
+large objects. If they are in another set only, add them to `default` there
+before the join.
+
 Do not leave it to the structure synchronization to create the extension.
 Spock replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a
 restore session, while the session that adds the node is still connected,
@@ -83,7 +89,8 @@ ALTER SYSTEM SET lolor.allow_other_sessions = on;
 SELECT pg_reload_conf();
 ```
 
-Reset it when the node has joined:
+Reset it after the join, whether `add_node` succeeded or failed. The setting
+is stored in `postgresql.auto.conf` and stays on across restarts otherwise:
 
 ```sql
 ALTER SYSTEM RESET lolor.allow_other_sessions;
@@ -91,9 +98,12 @@ SELECT pg_reload_conf();
 ```
 
 After the join, check that the lolor tables are in a replication set on the
-new node, and add them as shown above if they are not. Large objects created
-on the new node do not reach the other nodes otherwise:
+new node, and add them as shown above if they are not:
 
 ```sql
 SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
 ```
+
+Do this before applications create large objects on the new node. A large
+object created there while the tables are in no set does not reach the other
+nodes, and adding the tables later does not send it.
