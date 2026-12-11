@@ -50,3 +50,60 @@ SELECT spock.repset_add_table('default', 'lolor.pg_largeobject');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_metadata');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_description');
 ```
+
+### Adding a node to a cluster that uses lolor
+
+Create the extension on the new node before it joins the cluster. Add lolor
+to `shared_preload_libraries` there, give the node its own `lolor.node`
+value, and run `CREATE EXTENSION lolor` in the database. Leave the lolor
+tables empty; the initial synchronization copies the large objects into
+them.
+
+`add_node` subscribes the new node to the `default`, `default_insert_only`
+and `ddl_sql` replication sets. On the node it copies from, the lolor tables
+must be in one of them, or the initial synchronization does not copy the
+large objects. If they are in another set only, add them to `default` there
+before the join.
+
+Do not leave it to the structure synchronization to create the extension.
+Spock replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a
+restore session, while the session that adds the node is still connected,
+and lolor refuses:
+
+```
+ERROR:  cannot create the lolor extension while other sessions are connected to the database
+```
+
+The subscription then fails to initialize and the node is not added. On a
+node that already has the extension the same statement does nothing.
+
+The Spock 5.0 `add_node` procedure refuses a new node that has lolor
+installed, up to the release that fixes
+[spock issue 816](https://github.com/pgEdge/spock/issues/816). With an earlier
+release, leave the extension out and allow other sessions on the new node
+for the time of the join. The setting applies to every session, so the
+restore session picks it up:
+
+```sql
+ALTER SYSTEM SET lolor.allow_other_sessions = on;
+SELECT pg_reload_conf();
+```
+
+Reset it after the join, whether `add_node` succeeded or failed. The setting
+is stored in `postgresql.auto.conf` and stays on across restarts otherwise:
+
+```sql
+ALTER SYSTEM RESET lolor.allow_other_sessions;
+SELECT pg_reload_conf();
+```
+
+After the join, check that the lolor tables are in a replication set on the
+new node, and add them as shown above if they are not:
+
+```sql
+SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
+```
+
+Do this before applications create large objects on the new node. A large
+object created there while the tables are in no set does not reach the other
+nodes, and adding the tables later does not send it.
