@@ -88,11 +88,13 @@ value, and run `CREATE EXTENSION lolor` in the database. Leave the lolor
 tables empty; the initial synchronization copies the large objects into
 them.
 
-`add_node` subscribes the new node to the `default`, `default_insert_only`
-and `ddl_sql` replication sets. On the node it copies from, the lolor tables
-must be in one of them, or the initial synchronization does not copy the
-large objects. If they are in another set only, add them to `default` there
-before the join.
+`add_node` subscribes the new node to every existing node, with the
+`default`, `default_insert_only` and `ddl_sql` replication sets. On every
+existing node the lolor tables must be in `default`. In another set only,
+the large objects of that node do not reach the new node. In
+`default_insert_only` only, they are copied, but a later change or
+`lo_unlink()` is not replicated. Add the tables to `default` on each such
+node before the join.
 
 Do not leave it to the structure synchronization to create the extension.
 Spock replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a
@@ -126,16 +128,18 @@ ALTER SYSTEM RESET lolor.allow_other_sessions;
 SELECT pg_reload_conf();
 ```
 
-After the join, check that the lolor tables are in a replication set on the
-new node, and add them as shown above if they are not:
+After the join, check that the lolor tables are in the `default` set on the
+new node, and add them as shown above if they are not. The other nodes
+subscribe to the new node with the same three sets, so a table in another
+set only does not send its large objects to them:
 
 ```sql
 SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
 ```
 
 Do this before applications create large objects on the new node. A large
-object created there while the tables are in no set does not reach the other
-nodes, and adding the tables later does not send it.
+object created there while the tables are not in `default` does not reach
+the other nodes, and adding the tables later does not send it.
 
 ### Migrating large objects
 
