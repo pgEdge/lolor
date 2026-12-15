@@ -70,21 +70,48 @@ node before the join.
 
 Adding the tables to `default` does not send the changes made before that
 to the other nodes. A node whose lolor tables were in another set, or in
-none, can hold large objects its peers never received, or lack objects
-they hold. `add_node` copies the large objects from the source node only;
-the subscriptions to the other nodes start at the join and do not go back.
-The new node therefore ends up with the source node's objects, and an
-object that only another node holds does not reach it. Before the join,
-compare the large objects of the existing nodes, for example with:
+none, can hold large objects its peers never received, lack objects they
+hold, or hold an older version of one. `add_node` copies the large objects
+from the source node only; the subscriptions to the other nodes start at
+the join and do not go back. The new node therefore ends up with the
+source node's objects, as they are on that node. Before the join, compare
+the large objects of the existing nodes. These digests cover the set of
+objects, every page of each and the comments, and are equal on nodes that
+hold the same objects with the same contents:
 
 ```sql
-SELECT count(*), max(oid) FROM lolor.pg_largeobject_metadata;
+SELECT md5(string_agg(oid::text, ',' ORDER BY oid))
+  FROM lolor.pg_largeobject_metadata;
+SELECT md5(string_agg(loid::text || ':' || pageno::text || ':' || md5(data),
+                      ',' ORDER BY loid, pageno))
+  FROM lolor.pg_largeobject;
+SELECT md5(string_agg(loid::text || ':' || md5(description), ','
+                      ORDER BY loid))
+  FROM lolor.pg_largeobject_description;
 ```
 
-Nodes that differ have to be brought in line first: resynchronize the
-three lolor tables from the node that holds every object with
-`spock.sub_resync_table()`, which truncates the table and copies it again,
-or recreate the missing objects on the nodes that lack them.
+Nodes that differ have to be brought in line first. The digests show that
+nodes differ, not which one is right; decide that from what the
+applications wrote on each node. Then either recreate the missing or
+outdated objects on the nodes that lack them, or copy the three tables
+from the node whose contents are current to every other node. On each of
+those nodes, with its subscription to that node (`sub_n2_n1` on n2 for
+n1):
+
+```sql
+SELECT spock.sub_resync_table('sub_n2_n1', 'lolor.pg_largeobject_metadata', true);
+SELECT spock.sub_resync_table('sub_n2_n1', 'lolor.pg_largeobject', true);
+SELECT spock.sub_resync_table('sub_n2_n1', 'lolor.pg_largeobject_description', true);
+SELECT spock.table_wait_for_sync('sub_n2_n1', 'lolor.pg_largeobject_metadata');
+SELECT spock.table_wait_for_sync('sub_n2_n1', 'lolor.pg_largeobject');
+SELECT spock.table_wait_for_sync('sub_n2_n1', 'lolor.pg_largeobject_description');
+```
+
+The third argument truncates the table before the copy, so everything the
+node held is replaced, objects the source does not have included.
+`sub_resync_table()` returns before the copy is done and the table is
+empty meanwhile, hence the waits. Compare the digests again when they
+return, and only then join the new node.
 
 Do not leave it to the structure synchronization to create the extension.
 Spock replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a
@@ -105,12 +132,21 @@ release, leave the extension out and allow other sessions on the new node
 for the time of the join. The setting applies to every session, so the
 restore session picks it up. `ALTER SYSTEM` replaces a value stored earlier
 with `ALTER SYSTEM`, and the reset below removes it; check first whether
-the parameter already comes from `postgresql.auto.conf`, and if so note the
-value to put back:
+`postgresql.auto.conf` already holds the parameter, and if so note the
+value to put back. A value set with `ALTER DATABASE` or `ALTER ROLE`
+overrides it in the restore session; the second query lists those, and
+one that turns the parameter off has to be removed for the time of the
+join and set again afterwards:
 
 ```sql
-SELECT setting, sourcefile FROM pg_settings
- WHERE name = 'lolor.allow_other_sessions';
+SELECT setting FROM pg_file_settings
+ WHERE name = 'lolor.allow_other_sessions'
+   AND sourcefile LIKE '%postgresql.auto.conf';
+SELECT d.datname, r.rolname, s.setconfig
+  FROM pg_db_role_setting s
+  LEFT JOIN pg_database d ON d.oid = s.setdatabase
+  LEFT JOIN pg_roles r ON r.oid = s.setrole
+ WHERE array_to_string(s.setconfig, ',') LIKE '%lolor.allow_other_sessions%';
 ALTER SYSTEM SET lolor.allow_other_sessions = on;
 SELECT pg_reload_conf();
 ```
