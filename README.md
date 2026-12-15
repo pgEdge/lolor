@@ -137,9 +137,11 @@ set only does not send its large objects to them:
 SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
 ```
 
-Do this before applications create large objects on the new node. A large
-object created there while the tables are not in `default` does not reach
-the other nodes, and adding the tables later does not send it.
+Do this before applications create, change or unlink large objects on the
+new node. While the tables are not in `default`, a large object created
+there does not reach the other nodes, and a change or `lo_unlink()` made
+there is not replicated either. Adding the tables later does not send any
+of these.
 
 ### Migrating large objects
 
