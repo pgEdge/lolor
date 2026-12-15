@@ -82,11 +82,12 @@ SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_description');
 
 #### Adding a node to a cluster that uses lolor
 
-Create the extension on the new node before it joins the cluster. Add lolor
-to `shared_preload_libraries` there, give the node its own `lolor.node`
-value, and run `CREATE EXTENSION lolor` in the database. Leave the lolor
-tables empty; the initial synchronization copies the large objects into
-them.
+Create the extension on the new node before it joins the cluster, unless
+the cluster runs a Spock 5.0 release that refuses a joiner with lolor
+installed; see the note on spock issue 816 below. Add lolor to
+`shared_preload_libraries` there, give the node its own `lolor.node` value,
+and run `CREATE EXTENSION lolor` in the database. Leave the lolor tables
+empty; the initial synchronization copies the large objects into them.
 
 `add_node` subscribes the new node to every existing node, with the
 `default`, `default_insert_only` and `ddl_sql` replication sets. On every
@@ -95,6 +96,24 @@ the large objects of that node do not reach the new node. In
 `default_insert_only` only, they are copied, but a later change or
 `lo_unlink()` is not replicated. Add the tables to `default` on each such
 node before the join.
+
+Adding the tables to `default` does not send the changes made before that
+to the other nodes. A node whose lolor tables were in another set, or in
+none, can hold large objects its peers never received, or lack objects
+they hold. `add_node` copies the large objects from the source node only;
+the subscriptions to the other nodes start at the join and do not go back.
+The new node therefore ends up with the source node's objects, and an
+object that only another node holds does not reach it. Before the join,
+compare the large objects of the existing nodes, for example with:
+
+```sql
+SELECT count(*), max(oid) FROM lolor.pg_largeobject_metadata;
+```
+
+Nodes that differ have to be brought in line first: resynchronize the
+three lolor tables from the node that holds every object with
+`spock.sub_resync_table()`, which truncates the table and copies it again,
+or recreate the missing objects on the nodes that lack them.
 
 Do not leave it to the structure synchronization to create the extension.
 Spock replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a
@@ -113,15 +132,21 @@ installed, up to the release that fixes
 [spock issue 816](https://github.com/pgEdge/spock/issues/816). With an earlier
 release, leave the extension out and allow other sessions on the new node
 for the time of the join. The setting applies to every session, so the
-restore session picks it up:
+restore session picks it up. `ALTER SYSTEM` replaces a value stored earlier
+with `ALTER SYSTEM`, and the reset below removes it; check first whether
+the parameter already comes from `postgresql.auto.conf`, and if so note the
+value to put back:
 
 ```sql
+SELECT setting, sourcefile FROM pg_settings
+ WHERE name = 'lolor.allow_other_sessions';
 ALTER SYSTEM SET lolor.allow_other_sessions = on;
 SELECT pg_reload_conf();
 ```
 
-Reset it after the join, whether `add_node` succeeded or failed. The setting
-is stored in `postgresql.auto.conf` and stays on across restarts otherwise:
+Reset it after the join, whether `add_node` succeeded or failed, or set it
+back to the value noted above. The setting is stored in
+`postgresql.auto.conf` and stays on across restarts otherwise:
 
 ```sql
 ALTER SYSTEM RESET lolor.allow_other_sessions;
