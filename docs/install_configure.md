@@ -75,14 +75,64 @@ hold, or hold an older version of one. `add_node` copies the large objects
 from the source node only; the subscriptions to the other nodes start at
 the join and do not go back. The new node therefore ends up with the
 source node's objects, as they are on that node. Before the join, compare
-the large objects of the existing nodes. `lolor.digest()` returns one row
-for each object, with its owner, ACL and comment and a digest of its pages.
-Run it on every node and compare the output, which is the same on nodes
-that hold the same objects with the same contents:
+the large objects of the existing nodes.
+
+Stop large object activity on every node first, and keep it stopped until
+the nodes agree. A large object written on one node while you compare, or
+while a table is copied, can be missing from the copy and is then lost on
+the node that is resynchronized. Then let replication catch up, on each
+node:
+
+```sql
+SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_lsn());
+```
+
+`lolor.digest()` returns one row for each object, with the name of its
+owner, its ACL and comment and a digest of its pages. Run it on every node
+and compare the output, which is the same on nodes that hold the same
+objects with the same contents:
 
 ```sql
 SELECT * FROM lolor.digest();
 ```
+
+The tables store the owner, and the roles in the ACL, as role OIDs, and a
+copy carries those OIDs as they are. `lolor.digest()` shows names, so also
+check the OIDs before you copy the tables. On the node whose tables will be
+copied, list every role that its large objects refer to:
+
+```sql
+SELECT DISTINCT x.roleid, r.rolname
+  FROM lolor.pg_largeobject_metadata m
+  LEFT JOIN LATERAL aclexplode(lolor._acl_or_null(m.lomacl)) a ON true
+  CROSS JOIN LATERAL (VALUES (m.lomowner), (a.grantor), (a.grantee))
+             x(roleid)
+  LEFT JOIN pg_roles r ON r.oid = x.roleid
+ WHERE x.roleid <> 0
+ ORDER BY 1;
+```
+
+It lists every owner, grantor and grantee; a grant to `PUBLIC` has no role
+and is left out. A row with a NULL `rolname` is a role that no longer
+exists. Then, on each node that receives the copy, look up the same OIDs:
+
+```sql
+SELECT oid, rolname FROM pg_roles WHERE oid IN (<OIDs from the first query>);
+```
+
+Every OID must be there, with the same name as on the first node. Where
+one is missing or has another name, a copied object or privilege would
+belong to whichever role has that OID on that node, or to none. Do not copy
+the tables to such a node; recreate the missing or outdated objects there
+instead.
+
+The new node receives the same copy at the join, so run the lookup there
+too, with the OIDs from the source node, before `add_node`. Its roles were
+created on a cluster of its own and have its own OIDs. If an OID is missing
+or has another name there, the large objects that refer to it get the
+wrong owner or privileges on the new node; `lolor.check_orphans()` finds
+only the OIDs that match no role. Do not join the node until its roles
+match.
 
 Nodes that differ have to be brought in line first. The output shows that
 nodes differ, not which one is right; decide that from what the
@@ -104,8 +154,10 @@ SELECT spock.table_wait_for_sync('sub_n2_n1', 'lolor.pg_largeobject_description'
 The third argument truncates the table before the copy, so everything the
 node held is replaced, objects the source does not have included.
 `sub_resync_table()` returns before the copy is done and the table is
-empty meanwhile, hence the waits. Compare the output again when they
-return, and only then join the new node.
+empty meanwhile, hence the waits; an application that reads a large object
+on that node in between gets `large object ... does not exist`. Compare the
+output again when they return. Only then let the applications use large
+objects again, and join the new node.
 
 Do not leave it to the structure synchronization to create the extension.
 Spock replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a
