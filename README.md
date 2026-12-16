@@ -104,22 +104,16 @@ hold, or hold an older version of one. `add_node` copies the large objects
 from the source node only; the subscriptions to the other nodes start at
 the join and do not go back. The new node therefore ends up with the
 source node's objects, as they are on that node. Before the join, compare
-the large objects of the existing nodes. These digests cover the set of
-objects, every page of each and the comments, and are equal on nodes that
-hold the same objects with the same contents:
+the large objects of the existing nodes. `lolor.digest()` returns one row
+for each object, with its owner, ACL and comment and a digest of its pages.
+Run it on every node and compare the output, which is the same on nodes
+that hold the same objects with the same contents:
 
 ```sql
-SELECT md5(string_agg(oid::text, ',' ORDER BY oid))
-  FROM lolor.pg_largeobject_metadata;
-SELECT md5(string_agg(loid::text || ':' || pageno::text || ':' || md5(data),
-                      ',' ORDER BY loid, pageno))
-  FROM lolor.pg_largeobject;
-SELECT md5(string_agg(loid::text || ':' || md5(description), ','
-                      ORDER BY loid))
-  FROM lolor.pg_largeobject_description;
+SELECT * FROM lolor.digest();
 ```
 
-Nodes that differ have to be brought in line first. The digests show that
+Nodes that differ have to be brought in line first. The output shows that
 nodes differ, not which one is right; decide that from what the
 applications wrote on each node. Then either recreate the missing or
 outdated objects on the nodes that lack them, or copy the three tables
@@ -139,7 +133,7 @@ SELECT spock.table_wait_for_sync('sub_n2_n1', 'lolor.pg_largeobject_description'
 The third argument truncates the table before the copy, so everything the
 node held is replaced, objects the source does not have included.
 `sub_resync_table()` returns before the copy is done and the table is
-empty meanwhile, hence the waits. Compare the digests again when they
+empty meanwhile, hence the waits. Compare the output again when they
 return, and only then join the new node.
 
 Do not leave it to the structure synchronization to create the extension.
