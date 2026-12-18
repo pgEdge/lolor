@@ -135,6 +135,19 @@ The comparison and role checks below use `lolor.digest()` and
 lolor 2.0.0 first, as described in
 [Upgrading to 2.0.0](lolor_release_notes.md#upgrading-to-200).
 
+`lolor.digest()` reads only lolor storage, so it doesn't show a native large
+object, and the join doesn't copy one. First check that no existing node holds
+native large objects; the following query returns 0 on each node when none
+remain:
+
+```sql
+SELECT count(*) FROM lolor.native_lo_oids();
+```
+
+If a node holds any, migrate them first, as described in [Migrating in a
+cluster that already has several
+nodes](index.md#migrating-in-a-cluster-that-already-has-several-nodes).
+
 `lolor.digest()` returns one row for each object, with the name of its owner,
 its ACL and comment and a digest of its pages. Run it on every node and compare
 the output, which is the same on nodes that hold the same objects with the same
@@ -172,6 +185,17 @@ Every OID must be there, with the same name as on the first node. Where one is
 missing or has another name, a copied object or privilege would belong to
 whichever role has that OID on that node, or to none. Do not copy the tables to
 such a node; recreate the missing or outdated objects there instead.
+
+This check covers only the roles that the large objects already refer to. Every
+role that can create, own or be granted large objects after the join must also
+have the same OID and name on every node, and keep them: lolor records the
+role's OID, and on a node where that OID names another role, or none, the
+object belongs to that role, or to none. Compare those roles on every node
+before the join:
+
+```sql
+SELECT oid, rolname FROM pg_roles WHERE rolname IN (<role names>);
+```
 
 The new node receives the same copy at the join, so run the lookup there too,
 with the OIDs from the source node, before `add_node`. Its roles were created
