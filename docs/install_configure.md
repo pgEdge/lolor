@@ -95,8 +95,8 @@ SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_description');
 On the new node, add lolor to `shared_preload_libraries` and give the node its
 own `lolor.node` value, on every Spock version. Then run `CREATE EXTENSION
 lolor` in the database before the node joins the cluster, unless the cluster
-runs a Spock 5 release whose `add_node` refuses a new node with lolor
-installed; see the note on spock issue 816 below. Leave the lolor tables empty;
+runs Spock 5.0, whose `add_node` refuses a new node with lolor installed;
+see the note on spock issue 816 below. Leave the lolor tables empty;
 the initial synchronization copies the large objects into them.
 
 Upgrade every existing node to lolor 2.0.0 first, as described in
@@ -248,7 +248,7 @@ ERROR:  cannot create the lolor extension while other sessions are connected to 
 The subscription then fails to initialize and the node is not added. On a node
 that already has the extension the same statement does nothing.
 
-The `add_node` procedure of Spock 5.0.15 and earlier refuses a new node that
+The `add_node` procedure of Spock 5.0 refuses a new node that
 has lolor installed; see [spock issue
 816](https://github.com/pgEdge/spock/issues/816). It stops in Phase 1, before
 it changes any node, with this error:
@@ -257,7 +257,7 @@ it changes any node, with this error:
 ERROR:  Exiting add_node: Database <name> has the lolor extension installed or remaining lolor user data.
 ```
 
-On such a release, don't create the extension on the new node; turn on
+On Spock 5.0, don't create the extension on the new node; turn on
 `lolor.allow_other_sessions` there for the duration of the join instead. Every
 session reads this setting, including the restore session that creates the
 extension during the join. If you created the extension and `add_node` stops
@@ -295,8 +295,8 @@ ALTER SYSTEM RESET lolor.allow_other_sessions;
 SELECT pg_reload_conf();
 ```
 
-A later Spock 5 release that includes the fix for spock issue 816 ([spock pull
-request 817](https://github.com/pgEdge/spock/pull/817)) accepts a new node that
+Spock 5.1, which includes the fix for spock issue 816 ([spock pull request
+817](https://github.com/pgEdge/spock/pull/817)), accepts a new node that
 has lolor installed with empty tables. When the source node has lolor and the
 new node does not, it stops with this error:
 
@@ -304,10 +304,9 @@ new node does not, it stops with this error:
 ERROR:  Exiting add_node: Source node has the lolor extension installed but database <name> on new node does not. This version of lolor cannot be created by the structure synchronization. Please run CREATE EXTENSION lolor on the new node first.
 ```
 
-On such a release, run `CREATE EXTENSION lolor` on the new node before the
-join, as with Spock 6, and leave `lolor.allow_other_sessions` off. The error
-tells you which kind of release the cluster runs: if `add_node` stops with one,
-follow the steps for that error and run it again.
+On Spock 5.1 and later, run `CREATE EXTENSION lolor` on the new node before the
+join, as with Spock 6, and leave `lolor.allow_other_sessions` off. If `add_node`
+stops with either error, follow the steps for that error and run it again.
 
 After the join, check that the lolor tables are in the `default` set on the new
 node, and add them as shown above if they are not. The other nodes subscribe to
