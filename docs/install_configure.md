@@ -115,14 +115,25 @@ and do not go back. The new node therefore ends up with the source node's
 objects, as they are on that node. Before the join, compare the large objects
 of the existing nodes.
 
-Stop large object activity on every node first, and keep it stopped until the
-nodes agree. A large object written on one node while you compare, or while a
-table is copied, can be missing from the copy and is then lost on the node that
-is resynchronized. Then let replication catch up, on each node:
+Stop large object activity on every node first, and keep it stopped until
+`add_node` finishes. A large object written on one node while you compare, or
+while a table is copied, can be missing from the copy and is then lost on the
+node that is resynchronized. A large object written after the role check below
+can belong to a role the check did not cover, and the join copies it as it is.
+Then let replication catch up, on each node:
 
 ```sql
-SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_lsn());
+SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_insert_lsn());
 ```
+
+`pg_current_wal_insert_lsn()` includes commits that are still in the WAL
+buffers, which `pg_current_wal_lsn()` can miss when `synchronous_commit` is
+off.
+
+The comparison and role checks below use `lolor.digest()` and
+`lolor._acl_or_null()`, which lolor 2.0.0 adds. Upgrade every existing node to
+lolor 2.0.0 first, as described in
+[Upgrading to 2.0.0](lolor_release_notes.md#upgrading-to-200).
 
 `lolor.digest()` returns one row for each object, with the name of its owner,
 its ACL and comment and a digest of its pages. Run it on every node and compare
@@ -190,8 +201,8 @@ held is replaced, objects the source does not have included.
 `sub_resync_table()` returns before the copy is done and the table is empty
 meanwhile, hence the waits; an application that reads a large object on that
 node in between gets `large object ... does not exist`. Compare the output
-again when they return. Only then let the applications use large objects again,
-and join the new node.
+again when they return. Only then join the new node, and let the applications
+use large objects again once `add_node` finishes.
 
 Do not leave it to the structure synchronization to create the extension. Spock
 replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a restore
@@ -251,7 +262,7 @@ SELECT pg_reload_conf();
 After the join, check that the lolor tables are in the `default` set on the new
 node, and add them as shown above if they are not. The other nodes subscribe to
 the new node with the same three sets, so a table in another set only does not
-send its large objects to them:
+replicate its large objects to them:
 
 ```sql
 SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
