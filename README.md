@@ -97,8 +97,8 @@ the large objects of that node do not reach the new node. In
 `lo_unlink()` is not replicated. Add the tables to `default` on each such
 node before the join.
 
-Adding the tables to `default` does not send the changes made before that
-to the other nodes. A node whose lolor tables were in another set, or in
+Adding the tables to `default` does not replicate the changes made
+previously to the other nodes. A node whose lolor tables were in another set, or in
 none, can hold large objects its peers never received, lack objects they
 hold, or hold an older version of one. `add_node` copies the large objects
 from the source node only; the subscriptions to the other nodes start at
@@ -107,14 +107,24 @@ source node's objects, as they are on that node. Before the join, compare
 the large objects of the existing nodes.
 
 Stop large object activity on every node first, and keep it stopped until
-the nodes agree. A large object written on one node while you compare, or
-while a table is copied, can be missing from the copy and is then lost on
-the node that is resynchronized. Then let replication catch up, on each
-node:
+`add_node` finishes. A large object written on one node while you compare,
+or while a table is copied, can be missing from the copy and is then lost
+on the node that is resynchronized. A large object written after the role
+check below can belong to a role the check did not cover, and the join
+copies it as it is. Then let replication catch up, on each node:
 
 ```sql
-SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_lsn());
+SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_insert_lsn());
 ```
+
+`pg_current_wal_insert_lsn()` includes commits that are still in the WAL
+buffers, which `pg_current_wal_lsn()` can miss when `synchronous_commit` is
+off.
+
+The comparison and role checks below use `lolor.digest()` and
+`lolor._acl_or_null()`, which lolor 2.0.0 adds. Upgrade every existing node
+to lolor 2.0.0 first, as described in
+[Upgrading to 2.0.0](docs/lolor_release_notes.md#upgrading-to-200).
 
 `lolor.digest()` returns one row for each object, with the name of its
 owner, its ACL and comment and a digest of its pages. Run it on every node
@@ -185,8 +195,8 @@ node held is replaced, objects the source does not have included.
 `sub_resync_table()` returns before the copy is done and the table is
 empty meanwhile, hence the waits; an application that reads a large object
 on that node in between gets `large object ... does not exist`. Compare the
-output again when they return. Only then let the applications use large
-objects again, and join the new node.
+output again when they return. Only then join the new node, and let the
+applications use large objects again once `add_node` finishes.
 
 Do not leave it to the structure synchronization to create the extension.
 Spock replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a
@@ -202,10 +212,19 @@ node that already has the extension the same statement does nothing.
 
 The Spock 5.0 `add_node` procedure refuses a new node that has lolor
 installed, up to the release that fixes
-[spock issue 816](https://github.com/pgEdge/spock/issues/816). With an earlier
-release, leave the extension out and allow other sessions on the new node
-for the time of the join. The setting applies to every session, so the
-restore session picks it up. `ALTER SYSTEM` replaces a value stored earlier
+[spock issue 816](https://github.com/pgEdge/spock/issues/816).
+
+If you are using an earlier release, don't create the extension on the new
+node. Instead, turn on `lolor.allow_other_sessions` there for the duration
+of the join. Every session reads this setting, including the restore
+session that creates the extension during the join.
+
+You should also ensure the new node has no `lolor` schema. `DROP EXTENSION
+lolor` does not remove the schema, so drop it separately with `DROP SCHEMA
+lolor`. If the schema remains, the join will succeed, but the large objects
+are not copied to the new node.
+
+`ALTER SYSTEM` replaces a value stored earlier
 with `ALTER SYSTEM`, and the reset below removes it; check first whether
 `postgresql.auto.conf` already holds the parameter, and if so note the
 value to put back. A value set with `ALTER DATABASE` or `ALTER ROLE`
@@ -238,17 +257,17 @@ SELECT pg_reload_conf();
 After the join, check that the lolor tables are in the `default` set on the
 new node, and add them as shown above if they are not. The other nodes
 subscribe to the new node with the same three sets, so a table in another
-set only does not send its large objects to them:
+set only does not replicate its large objects to them:
 
 ```sql
 SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
 ```
 
 Do this before applications create, change or unlink large objects on the
-new node. While the tables are not in `default`, a large object created
-there does not reach the other nodes, and a change or `lo_unlink()` made
-there is not replicated either. Adding the tables later does not send any
-of these.
+new node. While the tables are not in `default`, those changes are not
+replicated to the other nodes. Adding the tables to `default` afterwards
+doesn't replicate them either; it only replicates changes made from then
+on.
 
 ### Migrating large objects
 
