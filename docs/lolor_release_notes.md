@@ -35,17 +35,24 @@ The following list summarizes the most important changes in this release:
 
 ### Upgrading to 2.0.0
 
-The upgrade needs a restart and a superuser. Perform the following steps on
-every node, and connect to each node directly for the SQL step:
+The upgrade needs a restart and a superuser. Perform steps 1 through 4 on
+every node, and connect to each node directly for the SQL steps. Perform
+step 5 only after every node has completed step 4, and do not migrate large
+objects until step 5 is complete on every node:
 
 1. Install the new lolor package or library files on the server and on each
    of its physical standbys.
 2. Add `lolor` to `shared_preload_libraries` in `postgresql.conf` on the
    server and on each standby.
 3. Restart the server and each standby.
-4. Update the extension as a superuser in every database that has lolor:
+4. Update the extension as a superuser in every database that has lolor.
+   With Spock 5, turn off automatic DDL replication in the session first;
+   otherwise Spock sends the update to the other nodes, where it fails on
+   any node that does not yet preload the 2.0.0 library and is recorded in
+   `spock.exception_log`:
 
     ```sql
+    SET spock.enable_ddl_replication = off;  -- Spock 5 only
     ALTER EXTENSION lolor UPDATE;
     ```
 5. If the lolor tables are replicated, add the new comment table wherever
@@ -69,6 +76,11 @@ every node, and connect to each node directly for the SQL step:
 
     A publication created `FOR ALL TABLES` or `FOR TABLES IN SCHEMA lolor`
     includes the new table already; refresh its subscriptions.
+
+    A node still on 1.2.3 has no comment table, so a change to the table
+    that is replicated to it fails there, and Spock's default
+    `spock.exception_behaviour` of `transdiscard` then discards the whole
+    transaction on that node.
 
 Between step 1 and step 3, a new session that uses a large object fails
 because the new library refuses to load on demand. A server that preloads
@@ -109,7 +121,8 @@ Review the following changes in behavior before you upgrade:
   and do not send them through DDL replication.
 - Spock 5 automatic DDL replication sends `CREATE EXTENSION lolor`, `ALTER
   EXTENSION lolor UPDATE` and `DROP EXTENSION lolor` to the other nodes,
-  where lolor refuses the create and the drop. Turn off
+  where lolor refuses the create and the drop, and the update fails on a
+  node that does not preload the 2.0.0 library. Turn off
   `spock.enable_ddl_replication` in the session that runs these
   statements. Spock 6 keeps these statements on the node where they are
   issued.
@@ -146,6 +159,34 @@ database OID and the class OIDs that the query returned:
 DELETE FROM pg_shdepend
  WHERE dbid = <dbid> AND classid IN (<class OIDs>);
 ```
+
+### Adding a Node
+
+The procedure for adding a node to a cluster that uses lolor is described
+in [Adding a node to a cluster that uses
+lolor](install_configure.md#adding-a-node-to-a-cluster-that-uses-lolor).
+The following points summarize what changes with 2.0.0:
+
+- Upgrade every existing node to 2.0.0 before you add a node. The checks
+  that come before the join use `lolor.digest()` and the
+  `lolor.pg_largeobject_description` table, which 1.2.3 does not have.
+- On the new node, add lolor to `shared_preload_libraries` and set its own
+  `lolor.node` value before the join, on every Spock version.
+- The Z0DAN `add_node` procedure of every Spock 5 release so far refuses a
+  new node that has lolor installed, and stops with `Exiting add_node:
+  Database <name> has the lolor extension installed or remaining lolor user
+  data`; see [spock issue 816](https://github.com/pgEdge/spock/issues/816).
+  With Spock 5, do not create the extension on the new node. Instead, turn
+  on `lolor.allow_other_sessions` there with `ALTER SYSTEM` for the length
+  of the join, so that the structure synchronization can create the
+  extension, and reset the setting afterwards.
+- With other Spock versions, create the extension on the new node before
+  the join. Without the setting above, the structure synchronization cannot
+  create it, because lolor refuses `CREATE EXTENSION` while the session that
+  adds the node is connected.
+- Stop large object activity on every node from before the checks until the
+  new node passes the checks after the join, and compare `lolor.digest()` on
+  the new node and on the source node when the join completes.
 
 ### Migrating Large Objects
 
