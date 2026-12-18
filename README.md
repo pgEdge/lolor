@@ -90,6 +90,12 @@ lolor installed; see the note on spock issue 816 below. Leave the lolor
 tables empty; the initial synchronization copies the large objects into
 them.
 
+Upgrade every existing node to lolor 2.0.0 first, as described in
+[Upgrading to 2.0.0](docs/lolor_release_notes.md#upgrading-to-200).
+lolor 1.2.3 has no `lolor.pg_largeobject_description` table, which the
+next step adds to `default`, and no `lolor.digest()` or
+`lolor._acl_or_null()`, which the checks below use.
+
 `add_node` subscribes the new node to every existing node, with the
 `default`, `default_insert_only` and `ddl_sql` replication sets. On every
 existing node the lolor tables must be in `default`. In another set only,
@@ -122,11 +128,6 @@ SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_insert_lsn());
 buffers, which `pg_current_wal_lsn()` can miss when `synchronous_commit` is
 off.
 
-The comparison and role checks below use `lolor.digest()` and
-`lolor._acl_or_null()`, which lolor 2.0.0 adds. Upgrade every existing node
-to lolor 2.0.0 first, as described in
-[Upgrading to 2.0.0](docs/lolor_release_notes.md#upgrading-to-200).
-
 `lolor.digest()` reads only lolor storage, so it doesn't show a native large
 object, and the join doesn't copy one. First check that no existing node holds
 native large objects; the following query returns 0 on each node when none
@@ -136,9 +137,12 @@ remain:
 SELECT count(*) FROM lolor.native_lo_oids();
 ```
 
-If a node holds any, migrate them first, as described in [Migrating in a
-cluster that already has several
-nodes](#migrating-in-a-cluster-that-already-has-several-nodes).
+If a node holds any, migrate them as described in
+[Migrating in a cluster that already has several nodes](#migrating-in-a-cluster-that-already-has-several-nodes).
+The migration calls move each node's objects into its own lolor tables
+only. Do the role checks and the content comparison below before you run
+the resynchronization or repair of that procedure, which copies rows
+between nodes.
 
 `lolor.digest()` returns one row for each object, with the name of its
 owner, its ACL and comment and a digest of its pages. Run it on every node
