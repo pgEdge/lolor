@@ -18,6 +18,12 @@ Use of the `lolor` extension requires Postgres 16 or newer.
 
 ## Dropping the Extension
 
+You don't need to drop the extension to stop using LOLOR for a while.
+`lolor.disable()` switches the large object functions back to native storage,
+and the objects in LOLOR storage stay where they are until you run
+`lolor.enable()` again; see [LOLOR Functions](using_lolor/functions.md). Drop
+the extension only if you are removing LOLOR permanently.
+
 In a replicated cluster, the LOLOR tables are published, subscribed to, or
 both. LOLOR refuses to drop the extension while any of the tables is still
 part of replication. The drop itself would succeed, but the other nodes would

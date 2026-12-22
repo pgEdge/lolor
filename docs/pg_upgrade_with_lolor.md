@@ -6,7 +6,7 @@ You can use `pg_upgrade` with the `lolor` extension installed provided that you 
 
 Both clusters must list `lolor` in `shared_preload_libraries`; without it the new cluster cannot load LOLOR's library, so restoring the extension fails.
 
-Before running `pg_upgrade`, you must disable `lolor`. After executing `pg_upgrade`, you can enable LOLOR. From LOLOR 2.0.0 on, `lolor.disable()` and `lolor.enable()` refuse while any other client session is connected to the database, so disconnect other clients first. Use `psql` or another client to disable LOLOR:
+Before running `pg_upgrade`, you must disable `lolor`. After executing `pg_upgrade`, you can enable LOLOR. From LOLOR version 2.0.0 on, `lolor.disable()` and `lolor.enable()` refuse while any other client session is connected to the database, so disconnect other clients first. Use `psql` or another client to disable LOLOR:
 
 ```
 db1_17=# SELECT lolor.disable();

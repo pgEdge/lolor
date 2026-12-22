@@ -6,10 +6,18 @@ release before you upgrade.
 
 ## Upgrading to 2.0.0
 
-To upgrade, you need superuser access and a server restart on each node.
-Complete steps 1 through 4 on every node, connecting to each node directly for
-the SQL steps. Start step 5 only after every node has finished step 4, and
-don't migrate large objects until every node has finished step 5:
+LOLOR version 2.0.0 protects your large objects when the extension is dropped.
+Earlier versions dropped the LOLOR tables and silently discarded every object
+in them. LOLOR version 2.0.0 refuses the drop while any object remains in LOLOR
+storage, while the LOLOR tables are part of replication, or while other client
+sessions are connected; for the full list of changes, see the
+[LOLOR Release Notes](../lolor_release_notes.md).
+
+You must be a superuser to perform an upgrade. During the upgrade process, you
+will be required to perform a server restart on each node. Complete steps 1
+through 4 on every node, connecting to each node directly for the SQL steps.
+Start step 5 only after every node has finished step 4, and wait until each
+node has completed step 5 before migrating large objects:
 
 1. Install the new LOLOR package or library files on the server and on each
    of its physical standbys.

@@ -1,9 +1,7 @@
 # Migrating Large Objects
 
-Migration is a manual step in both directions: you decide when to move
-existing large objects into LOLOR storage, and you move them back before
-dropping the extension.  Dropping the extension never moves data: it is
-refused while any object remains in LOLOR storage.
+In LOLOR version 2.0.0 and later, dropping the extension never removes data;
+the drop is refused while any object remains in LOLOR storage.
 
 ## Native to LOLOR (Manual)
 

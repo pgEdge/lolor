@@ -55,9 +55,11 @@ nav:
       - install_configure/index.md
       - LOLOR Configuration Parameters: install_configure/configuration_parameters.md
       - Upgrading LOLOR: install_configure/upgrading.md
-  - Using LOLOR: using_lolor/index.md
-  - LOLOR Functions: using_lolor/functions.md
+  - Using LOLOR:
+      - using_lolor/index.md
+      - LOLOR Functions: using_lolor/functions.md
   - Migrating Large Objects: using_lolor/migrating.md
   - Adding a Node to a Cluster That Uses LOLOR: using_lolor/adding_a_node.md
   - Using pg_upgrade with LOLOR: pg_upgrade_with_lolor.md
   - LOLOR Release Notes: lolor_release_notes.md
+  - License: LICENSE.md

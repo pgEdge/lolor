@@ -13,7 +13,7 @@
     - [Upgrading LOLOR](docs/install_configure/upgrading.md)
         - [Upgrading to 2.0.0](docs/install_configure/upgrading.md#upgrading-to-200)
 - [Using LOLOR](docs/using_lolor/index.md)
-- [LOLOR Functions](docs/using_lolor/functions.md)
+    - [LOLOR Functions](docs/using_lolor/functions.md)
 - [Migrating Large Objects](docs/using_lolor/migrating.md)
     - [Migrating in a Cluster with Several Nodes](docs/using_lolor/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
 - [Adding a Node to a Cluster That Uses LOLOR](docs/using_lolor/adding_a_node.md)
