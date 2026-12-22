@@ -176,10 +176,10 @@ the extension:
 - The event trigger restores the native `pg_catalog.lo_*` function names
   and does not move data. The trigger now also fires for `DROP SCHEMA` and
   `DROP OWNED`.
-- The hook refuses the drop if LOLOR is still enabled when the extension is
-  deleted, for example because event triggers are turned off. The check
-  reads the catalog at the moment of deletion in the backend that performs
-  the drop.
+- The hook refuses to drop the extension if LOLOR is still enabled when the
+  extension is deleted, for example because event triggers are turned off.
+  The check reads the catalog at the moment of deletion in the backend that
+  performs the drop.
 - The drop of an enabled LOLOR renames the native functions back, and
   therefore has the same requirements as `lolor.disable()`: no other
   client session connected to the database, and a client session.

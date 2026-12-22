@@ -27,8 +27,9 @@ Review the following security considerations before you use LOLOR:
   every database user. Upgrading to LOLOR version 2.0.0 revokes the
   privilege; see the [LOLOR Release Notes](lolor_release_notes.md).
 - In LOLOR versions earlier than 2.0.0, `DROP EXTENSION lolor` silently
-  discards every object in LOLOR storage. LOLOR version 2.0.0 refuses the drop
-  while any object remains in LOLOR storage, unless a superuser sets
+  discards every object in LOLOR storage. LOLOR version 2.0.0 refuses to drop
+  the extension while any object remains in LOLOR storage, unless a superuser
+  sets
   [`lolor.allow_unsafe_drop`](install_configure/configuration_parameters.md#lolorallow_unsafe_drop).
   To protect your large objects, [upgrade to version 2.0.0](upgrading.md). For
   the conditions that block a drop, see

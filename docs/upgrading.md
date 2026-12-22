@@ -8,8 +8,8 @@ extension is dropped. LOLOR version 2.0.0 refuses to drop the extension while
 any object remains in LOLOR storage or while the LOLOR tables are part of
 replication, unless a superuser sets
 [`lolor.allow_unsafe_drop`](install_configure/configuration_parameters.md#lolorallow_unsafe_drop).
-It also refuses the drop while other client sessions are connected, unless a
-superuser sets
+It also refuses to drop the extension while other client sessions are
+connected, unless a superuser sets
 [`lolor.allow_other_sessions`](install_configure/configuration_parameters.md#lolorallow_other_sessions).
 For the full list of changes, see the
 [LOLOR Release Notes](lolor_release_notes.md).
