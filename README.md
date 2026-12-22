@@ -18,6 +18,7 @@
 - [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md)
 - [Dropping the Extension](docs/drop_extension.md)
 - [LOLOR Release Notes](docs/lolor_release_notes.md)
+- [License](docs/LICENSE.md)
 
 LOLOR is an extension that makes Postgres large objects compatible with
 logical replication.

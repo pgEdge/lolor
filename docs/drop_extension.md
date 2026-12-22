@@ -221,8 +221,18 @@ step 1 lists; replace them with your own names. Then work in this order:
 
     Dropping the subscription also removes its slot, but no other slot.
     Don't drop a subscription's slot by hand; the subscription then fails to
-    connect. Before you migrate, drop any other logical slot in the
-    database, or wait for its owner to drop it.
+    connect. Before you migrate, drop any other logical slot in this
+    database, or wait for its owner to drop it. If Spock is installed in the
+    database, leave slots that use the `spock_output` plugin in place; they
+    don't block the migration. On PostgreSQL 16.0 through 16.3, a logical
+    slot in any database of the cluster blocks the migration. The following
+    query lists the slots in this database that block the migration:
+
+    ```sql
+    SELECT slot_name, plugin FROM pg_replication_slots
+     WHERE slot_type = 'logical' AND database = current_database()
+       AND plugin <> 'spock_output';
+    ```
 
     Keep the applications disconnected until every node has finished and the
     subscriptions exist again. Make no change to the affected published tables
