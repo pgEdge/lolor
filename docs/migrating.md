@@ -295,17 +295,28 @@ In a cluster that already has several nodes, use the following procedure:
     on every node. Matching output shows that the nodes agree now, not that
     later changes will replicate. Before the applications resume, run the
     following on every node. Each of the three LOLOR tables must show
-    `default` in the `set_name` column, and every subscription must show
-    the status `replicating`:
+    `default` in the `set_name` column. Every subscription must show the
+    status `replicating` and list `default` in `replication_sets`:
 
     ```sql
     SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
-    SELECT subscription_name, status FROM spock.sub_show_status();
+    SELECT subscription_name, status, replication_sets
+      FROM spock.sub_show_status();
     ```
 
-    If a table shows no set, add it as shown in
-    [Configuring LOLOR](install_configure.md#configuring-lolor). Then let the
-    applications use large objects again.
+    A subscription without `default` still reports `replicating`, but it
+    doesn't carry the LOLOR tables. If a table shows no set, add it as shown
+    in [Configuring LOLOR](install_configure.md#configuring-lolor). If a
+    subscription lacks `default`, add the set on that subscription's node;
+    on n2 the subscription to n1 is `sub_n1_n2`:
+
+    ```sql
+    SELECT spock.sub_add_repset('sub_n1_n2', 'default');
+    ```
+
+    Don't resume large object activity until every subscription on every
+    node includes `default`. Then let the applications use large objects
+    again.
 
 `lolor.digest()` reports each object's owner, ACL and comment, and a hash of
 its pages that includes each page number. Matching output means the LOLOR

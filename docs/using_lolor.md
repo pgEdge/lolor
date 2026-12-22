@@ -30,7 +30,21 @@ lolor_db=# SELECT * FROM lolor.pg_largeobject_metadata WHERE oid = 200000;
 --------+----------+--------
  200000 |       10 | 
 (1 row)
+```
 
+!!! warning
+
+    LOLOR uses an OID that you pass to `lo_create()`, `lo_import(text, oid)`
+    or `lo_from_bytea(oid, bytea)` as given. That OID doesn't carry the node
+    number from `lolor.node`, so two nodes can create the same OID, and the
+    two objects then conflict in replication. In a cluster, pass 0 or omit
+    the OID, and LOLOR assigns an OID that carries the node number. For
+    more information, see
+    [LOLOR Configuration Parameters](configuration_parameters.md).
+
+The following examples import a file and remove the large object:
+
+```
 -- Import an operating system file as a large object:
 lolor_db=# SELECT lo_import ('/etc/os-release');
  lo_import

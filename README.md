@@ -8,13 +8,16 @@
     - [Limitations](docs/index.md#limitations)
 - [Building and Installing LOLOR](docs/install_configure.md)
     - [Configuring LOLOR](docs/install_configure.md#configuring-lolor)
+- [Upgrading LOLOR](docs/upgrading.md)
+    - [Upgrading to 2.0.0](docs/upgrading.md#upgrading-to-200)
 - [Adding a Node to a Cluster That Uses LOLOR](docs/adding_a_node.md)
 - [Migrating Large Objects](docs/migrating.md)
     - [Migrating in a Cluster with Several Nodes](docs/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
 - [Using LOLOR](docs/using_lolor.md)
+- [LOLOR Configuration Parameters](docs/configuration_parameters.md)
+- [LOLOR Functions](docs/functions.md)
 - [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md)
 - [LOLOR Release Notes](docs/lolor_release_notes.md)
-    - [Upgrading to 2.0.0](docs/lolor_release_notes.md#upgrading-to-200)
 
 LOLOR is an extension that makes Postgres large objects compatible with
 logical replication.
@@ -60,7 +63,9 @@ lolor.node = 1
 ```
 
 If LOLOR isn't preloaded, `CREATE EXTENSION lolor` and `LOAD 'lolor'` fail
-with the error `lolor must be loaded via "shared_preload_libraries"`.
+with the error `lolor must be loaded via "shared_preload_libraries"`. For
+every setting, see
+[LOLOR Configuration Parameters](docs/configuration_parameters.md).
 
 Connect to the database as a superuser, with no other client session
 connected, and create the extension on each node. With Spock 5, turn off
@@ -93,8 +98,10 @@ tasks:
   how to remove LOLOR without losing large objects.
 - [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md) describes how
   to upgrade Postgres to a new major version.
-- [Upgrading to 2.0.0](docs/lolor_release_notes.md#upgrading-to-200)
-  describes how to upgrade LOLOR from an earlier version.
+- [Upgrading LOLOR](docs/upgrading.md) describes how to upgrade LOLOR from
+  an earlier version.
+- [LOLOR Functions](docs/functions.md) describes the management functions
+  in the `lolor` schema.
 - [Security](docs/index.md#security) and
   [Limitations](docs/index.md#limitations) list the restrictions to review
   before you use LOLOR.
