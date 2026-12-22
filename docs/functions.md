@@ -15,8 +15,8 @@ The following table describes the functions in the `lolor` schema:
 | `lolor.digest()` | table | Returns one row per object in LOLOR storage, with a hash of its pages. |
 | `lolor.check_orphans()` | table | Lists objects whose owner, grantee or grantor role no longer exists. |
 | `lolor.fix_orphans(new_owner regrole)` | `bigint` | Repairs the objects that `check_orphans()` reports. |
-| `lolor.migrate_from_native(peer_oids oid[] DEFAULT NULL)` | `bigint` | Moves every native large object into LOLOR storage. |
-| `lolor.migrate_to_native()` | `bigint` | Moves every object in LOLOR storage back to native storage. |
+| `lolor.migrate_from_native(peer_oids oid[] DEFAULT NULL)` | `bigint` | Moves every native large object on the node where it runs into LOLOR storage. |
+| `lolor.migrate_to_native()` | `bigint` | Moves every object in LOLOR storage on the node where it runs back to native storage. |
 | `lolor.native_lo_oids()` | `setof oid` | Returns the OIDs of the native large objects on this node. |
 
 Functions whose names start with an underscore, and

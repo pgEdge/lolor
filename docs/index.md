@@ -22,31 +22,84 @@ In a replicated cluster, the LOLOR tables are published, subscribed to, or
 both. LOLOR refuses to drop the extension while any of the tables is still
 part of replication. The drop itself would succeed, but the other nodes would
 keep sending or expecting rows for tables that this node no longer has.
-Disabling a subscription isn't enough; the check looks at which replication
-sets, publications, and subscriptions include the tables, not at whether
-replication is running. Instead, take the tables out of replication before
-you drop the extension. With Spock, every other table continues to
-replicate. With native logical replication, step 4 drops the subscriptions
-that point at the node; replication of their other tables stops until you
-create the subscriptions again.
+
+!!! hint
+
+    Disabling a subscription isn't enough; the check looks at which
+    replication sets, publications, and subscriptions include the tables, not
+    at whether replication is running.
+
+Take the tables out of replication before you drop the extension. The
+procedure takes the LOLOR tables out of replication on every node, so it
+removes LOLOR from the whole cluster. You can't drop LOLOR from one node while
+that node stays in the cluster; the other nodes would keep sending it changes
+to the LOLOR tables.
+
+With Spock, the other tables keep replicating. The exception is any table
+that step 1 lists; changes to a listed table don't replicate between steps 2
+and 3. If you're using native logical replication, step 4 drops the
+subscriptions that point at the node; replication of their other tables
+stops until you create the subscriptions again.
 
 Plan a maintenance window. Both the migration and the drop refuse to run
-while any other client session is connected to the database, so the
-applications have to be stopped anyway. Then work in this order:
+while any other client session is connected to the database, so you have to
+stop the applications anyway. The examples use `mypub` for a
+publication, `mysub` for a subscription, and `public.t1` for a table that
+step 1 lists; replace them with your own names. Then work in this order:
 
-1. Disconnect every application from the database on every node, and let
-    replication catch up. From here until every node has finished, make no
-    large object changes on any node, from an administrator's session
-    either: once the tables leave replication, a change made on one node no
-    longer reaches the others, and the nodes would migrate different data.
-    Then confirm the nodes agree:
+1. Disconnect every application from the database on every node. From here
+    until every node has finished, make no large object changes on any node,
+    from an administrator's session either. Once the tables leave
+    replication, a change made on one node no longer reaches the others. The
+    nodes would then migrate different data.
+
+    Wait for replication to catch up. With Spock, run the following command
+    on every node; it returns when every subscriber has confirmed the changes
+    made so far:
+
+    ```sql
+    SELECT spock.wait_slot_confirm_lsn(NULL, NULL);
+    ```
+
+    With native logical replication, run the following query on each
+    publisher, and repeat it until every row shows `t`:
+
+    ```sql
+    SELECT application_name, replay_lsn >= pg_current_wal_lsn() AS caught_up
+      FROM pg_stat_replication;
+    ```
+
+    Then confirm that the nodes agree:
 
     ```sql
     SELECT * FROM lolor.digest();   -- run on every node; the output must match
     ```
 
+    With Spock, also list the tables that step 3 would copy again. Run the
+    following query on every node:
+
+    ```sql
+    SELECT s.sub_name, t.set_name, t.nspname, t.relname
+      FROM spock.subscription s
+      JOIN spock.tables t ON t.set_name = ANY (s.sub_replication_sets)
+     WHERE t.nspname <> 'lolor'
+       AND NOT EXISTS (SELECT 1 FROM spock.local_sync_status l
+                        WHERE l.sync_subid = s.sub_id
+                          AND l.sync_nspname = t.nspname
+                          AND l.sync_relname = t.relname)
+     ORDER BY 1, 2, 3, 4;
+    ```
+
+    The query lists each table in a replication set that a subscription has
+    no synchronization record for. With automatic DDL replication, that
+    includes every table created after the subscription. The query reads
+    this node's replication sets, so it assumes that every node's sets hold
+    the same tables. Steps 2 and 3 take the listed tables out of the
+    replication sets and add them back; if the query lists nothing, skip
+    those parts.
+
 2. Stop publishing the tables. With Spock, remove them from the replication
-    set on every provider node that publishes them:
+    set on every node:
 
     ```sql
     SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject');
@@ -54,7 +107,15 @@ applications have to be stopped anyway. Then work in this order:
     SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject_description');
     ```
 
-    With native logical replication, drop them from the publication instead:
+    On every node, also remove each table that step 1 listed from the
+    replication set that the query named:
+
+    ```sql
+    SELECT spock.repset_remove_table('default', 'public.t1');
+    ```
+
+    With native logical replication, drop the LOLOR tables from the
+    publication instead:
 
     ```sql
     ALTER PUBLICATION mypub DROP TABLE lolor.pg_largeobject, lolor.pg_largeobject_metadata,
@@ -63,19 +124,44 @@ applications have to be stopped anyway. Then work in this order:
 
     A publication created `FOR TABLES IN SCHEMA lolor` drops them with
     `ALTER PUBLICATION mypub DROP TABLES IN SCHEMA lolor`. A `FOR ALL
-    TABLES` publication publishes them for as long as it exists: drop it,
+    TABLES` publication publishes them for as long as it exists; drop it,
     or recreate it with an explicit table list.
 
-3. Stop subscribing to them. A node that synchronized the tables when its
-    spock subscription was created still counts them as replicated; refresh
-    the subscription on that node so it forgets tables that are no longer in
-    the provider's replication sets:
+3. Stop subscribing to the tables. A node that synchronized the tables when
+    its Spock subscription was created still counts them as replicated.
+    Refresh each subscription so that it forgets tables that are no longer
+    in the provider's replication sets.
+
+    !!! warning
+
+        `spock.sub_alter_sync()` also copies data. It starts a copy of every
+        table in the provider's replication sets that has no synchronization
+        record for the subscription. The copy fails on duplicate keys, and
+        that table stops replicating to the node. Run the function only
+        after step 2 has removed every table that step 1 listed, on every
+        node.
+
+    Run the following command for every subscription on every node:
 
     ```sql
     SELECT spock.sub_alter_sync('mysub');
     ```
 
-    A native subscription is refreshed with:
+    After the command has run for every subscription on every node, add
+    each table that step 1 listed back to its replication set, on every
+    node:
+
+    ```sql
+    SELECT spock.repset_add_table('default', 'public.t1');
+    ```
+
+    Run the step 1 query again on every node; it must list the same tables
+    as before. A change made to one of these tables between steps 2 and 3
+    never reaches the other nodes. Make sure that nothing writes to them in
+    between.
+
+    With native logical replication, refresh the subscription on each
+    subscriber:
 
     ```sql
     ALTER SUBSCRIPTION mysub REFRESH PUBLICATION;
@@ -86,7 +172,7 @@ applications have to be stopped anyway. Then work in this order:
     does not matter.
 
 4. On each node, connecting to it directly as the only client session,
-    migrate the data out and drop the extension. With spock the migration
+    migrate the data out and drop the extension. With Spock, the migration
     runs in repair mode and is not replicated. With Spock 5, also turn off
     automatic DDL replication for the drop. Otherwise Spock sends the drop to
     the other nodes, where LOLOR refuses it in the apply worker:
@@ -100,30 +186,47 @@ applications have to be stopped anyway. Then work in this order:
     ```
 
     The migration refuses while a logical replication slot of any plugin
-    other than spock's exists in the database, and a native subscription
-    keeps its slot on the publisher even when refreshed or disabled. Drop
-    the native subscriptions that point at the node, which removes their
-    slots, before migrating there. Keep the applications disconnected until
-    every node has finished and the subscriptions are created again, and
-    create them `WITH (copy_data = false)`: the subscriber already holds the
-    data, so the default copy would fail on a duplicate key or add the rows
-    a second time. A change made to a published table while its
-    subscription was gone does not reach the subscriber; bring that table
-    back in line by hand before replication resumes.
+    other than Spock's exists in the database. A native subscription keeps
+    its slot on the publisher even when refreshed or disabled. Before you
+    migrate on a node, drop each native subscription that points at the
+    node; run the following command on the subscriber:
+
+    ```sql
+    DROP SUBSCRIPTION mysub;
+    ```
+
+    Dropping the subscription also removes its slot. Don't drop a
+    subscription's slot by hand; the subscription then fails to connect.
+
+    Keep the applications disconnected until every node has finished and
+    the subscriptions exist again. The subscriber already holds the data,
+    so the default copy would fail on a duplicate key or add the rows twice.
+    Create each subscription again with `copy_data = false`; run the
+    following command on the subscriber:
+
+    ```sql
+    CREATE SUBSCRIPTION mysub
+        CONNECTION 'host=n1.example.com dbname=app user=replicator'
+        PUBLICATION mypub WITH (copy_data = false);
+    ```
+
+    A change made to a published table while its subscription was gone does
+    not reach the subscriber; bring that table back in line by hand before
+    replication resumes.
 
     Where a connection that never uses large objects is always present,
     such as an HA manager's, a superuser can set
     `lolor.allow_other_sessions = on` in the session that runs these
     statements; see [Limitations](#limitations).
 
-Without replication there is a single node: disconnect the applications,
+Without replication, there is a single node. Disconnect the applications,
 then run `lolor.migrate_to_native()` and `DROP EXTENSION lolor` as the only
 client session.
 
-## Security
+## Security Considerations
 
 `lo_import()` and `lo_export()` read and write files on the server host. As in
-core Postgres, `EXECUTE` on them is revoked from `PUBLIC`; grant it
+core Postgres, `EXECUTE` on these functions is revoked from `PUBLIC`; grant it
 deliberately if a non-superuser needs server-side file access.
 
 Versions 1.0 through 1.2.3 left these two functions executable by every
@@ -134,7 +237,50 @@ database user. Upgrading to 2.0.0 revokes the privilege; see the
 
 - Native Postgres large object functionality cannot be used while you are using the LOLOR extension.
 - LOLOR does not support the following statements against objects held in LOLOR storage: `ALTER LARGE OBJECT`, `GRANT ON LARGE OBJECT`, `COMMENT ON LARGE OBJECT`, and `REVOKE ON LARGE OBJECT`. Owners, ACLs and comments set while an object was in native storage are preserved across migration in both directions.
-- `lolor.enable()`, `lolor.disable()`, the migration functions, `CREATE EXTENSION lolor`, and dropping the extension while LOLOR is enabled, refuse while any other session is connected to the database, the same rule as `ALTER DATABASE ... RENAME`: a renamed function keeps its OID, so a session that already resolved the `lo_*` functions would otherwise keep calling the previous implementation, and the row movement cannot be made atomic for other backends either. The calling session must reconnect after `enable()` or `disable()`. They also refuse to run from anything but a client session, so replicated DDL cannot drive them from an apply worker. Only client sessions count: background workers such as replication apply workers do not call the `lo_*` functions by name. To count reliably, each of these operations takes an exclusive lock on the database first, so a new connection to it waits until the operation's transaction ends. In single-user mode they run without the session check. Where a connection that never uses large objects is always present, such as an HA manager's (Patroni keeps two), a superuser can set `lolor.allow_other_sessions = on` for the session that runs the operation. It skips only the count; the locks and the client-session requirement stay. Every call of a native or LOLOR large object function checks that the function is still the one in use, so a connected session that used large objects before the switch gets an error telling it to reconnect, rather than reading or writing the store that is no longer in use. The calls also take a lock that these operations take exclusively, so on the primary an operation waits for transactions that are using large objects, and calls made during it wait for it to finish. With the setting on, an idle transaction that used large objects makes the operation wait, and new large object calls queue behind it; set `lock_timeout` in the session that runs it to bound the wait. Without the setting, the operation refuses at once instead of waiting. It also refuses if, when it starts, a prepared transaction that used large objects is pending. A transaction that is prepared while the operation is already waiting keeps the lock, and the operation then waits until that transaction is committed or rolled back with `COMMIT PREPARED` or `ROLLBACK PREPARED`, or until `lock_timeout` ends the wait. A view, column default or `BEGIN ATOMIC` function body that calls a large object function keeps the function it was created with, and fails after a switch until it is re-created.
+- The following operations switch the large object functions between native
+  and LOLOR storage: `lolor.enable()`, `lolor.disable()`,
+  `lolor.migrate_from_native()`, `lolor.migrate_to_native()`,
+  `CREATE EXTENSION lolor`, and `DROP EXTENSION lolor` while LOLOR is
+  enabled. These operations follow these rules:
+
+    - Each operation refuses while any other client session is connected to
+      the database, as `ALTER DATABASE ... RENAME` does. A renamed function
+      keeps its OID, so a connected session could keep calling the old
+      implementation; the row movement also can't be atomic for other
+      sessions.
+    - Only client sessions count; background workers, such as replication
+      apply workers, don't call the `lo_*` functions by name.
+    - Each operation first takes an exclusive lock on the database, so a new
+      connection waits until the operation's transaction ends.
+    - Each operation runs only from a client session, so replicated DDL
+      can't run it from an apply worker.
+    - In single-user mode, the operations skip the session check.
+    - After `enable()` or `disable()`, reconnect the session that ran it.
+
+- If a connection that never uses large objects must stay connected (such as
+  the two connections that Patroni, an HA manager, keeps open), a superuser
+  can set `lolor.allow_other_sessions = on` in the session that runs the
+  operation. The setting skips only the check for other sessions; the locks
+  and the client-session requirement still apply. With the setting on, the
+  operation waits for any idle transaction that used large objects, and new
+  large object calls wait until the operation finishes. Set `lock_timeout` in
+  the same session to limit the wait. With the setting off, the operation
+  refuses at once instead of waiting.
+- Every call to a native or LOLOR large object function checks that the
+  function is still the one in use. A session that used large objects before
+  a switch gets an error telling it to reconnect, instead of reading or
+  writing the store that is no longer in use. These calls also take a lock
+  that the operations take exclusively. On the primary, an operation waits
+  for transactions that are using large objects, and calls made during the
+  operation wait for it to finish.
+- An operation refuses if, when it starts, a prepared transaction that used
+  large objects is pending. A transaction that is prepared while the
+  operation is already waiting keeps its lock; the operation then waits until
+  `COMMIT PREPARED` or `ROLLBACK PREPARED` ends that transaction, or until
+  `lock_timeout` ends the wait.
+- A view, column default, or `BEGIN ATOMIC` function body that calls a large
+  object function keeps the function it was created with. After a switch,
+  the object fails until you re-create it.
 - The loaded library and the installed extension must be the same version for `lolor.enable()`, `lolor.disable()`, the migration functions, `lolor.check_orphans()`, `lolor.fix_orphans()` and dropping the extension. After installing new library files, run `ALTER EXTENSION lolor UPDATE` in each database before using them; until then they refuse and name both versions.
 - Objects in LOLOR storage are rows in ordinary tables and so cannot
   participate in `pg_shdepend`. `DROP ROLE`, `DROP OWNED BY` and
@@ -154,4 +300,15 @@ database user. Upgrading to 2.0.0 revokes the privilege; see the
 - Dropping LOLOR is refused while `lolor.pg_largeobject`, `lolor.pg_largeobject_metadata` or `lolor.pg_largeobject_description` is in a spock replication set, a publication or a subscription on this node, or was synchronized to this node through a spock subscription, whichever way the drop is spelled. The drop itself would succeed; what breaks is replication afterwards, since the other side keeps sending rows for a table this node no longer has. Remove the tables from the replication set, publication or subscription first, then migrate the objects out and drop. The refusal is enforced when the tables are deleted, not only by the event trigger, so disabling event triggers does not get around it. A spock subscriber knows the tables as replicated only from their initial synchronization; a table added to a replication set later is not seen by the check on that node. The step-by-step order is in [Dropping the extension](#dropping-the-extension).
 - Role OIDs come from a cluster-wide counter that wraps around, so a new role can receive a dropped role's OID and silently become the owner or grantee of that role's orphaned objects. This cannot be detected after the fact, which is another reason to run `lolor.check_orphans()` promptly after dropping roles.
 - Large object migration is node-local. Native large objects live in `pg_catalog.pg_largeobject`, which is never replicated, so each node holds an independent set and `migrate_from_native()` migrates only the local node's objects; with spock installed, the migration DML runs in repair mode and is not replicated. Run the migration on every node that holds native large objects, connecting to each node directly. It refuses to run inside an apply worker, so sending it through DDL replication fails on every subscriber. Migrated objects keep their original native OIDs, which are not node-encoded: if different nodes hold different objects under the same OID, the nodes' LOLOR contents will diverge and later replicated changes to those objects can conflict. Newly created large objects are collision-free when LOLOR assigns the OID, since those OIDs are node-encoded via `lolor.node` and checked against existing rows; an OID passed explicitly is used as given (see [Using LOLOR](using_lolor.md)). To make that hazard an error rather than silent divergence, collect the other nodes' OIDs with `lolor.native_lo_oids()` and pass them in: `SELECT lolor.migrate_from_native(peer_oids => ARRAY[...])` refuses when any of them collide. Migration does not copy objects between nodes: an object that existed natively on only one node is, after migration, in only that node's LOLOR tables, and a later replicated change to it finds no row on the other nodes. After migrating every node, compare `lolor.digest()` across nodes to confirm they converged, and keep large object activity stopped on every node until the output matches on all of them; the full procedure is in [Migrating in a Cluster That Already Has Several Nodes](migrating.md#migrating-in-a-cluster-that-already-has-several-nodes).
-- Install, update and remove LOLOR on each node separately. With Spock 5, automatic DDL replication (`spock.enable_ddl_replication`) sends `CREATE EXTENSION lolor`, `ALTER EXTENSION lolor UPDATE` and `DROP EXTENSION lolor` to the other nodes, where LOLOR refuses the create and the drop inside the apply worker; the other nodes record the failure in `spock.exception_log` while the node that ran the statement reports success. Turn the setting off in the session that runs these statements. Spock 6 keeps these statements on the node where they are issued.
+- Install, update, and remove LOLOR on each node separately. Spock handles
+  these statements differently on each Spock version:
+
+    - With Spock 5, automatic DDL replication (`spock.enable_ddl_replication`)
+      sends `CREATE EXTENSION lolor`, `ALTER EXTENSION lolor UPDATE`, and
+      `DROP EXTENSION lolor` to the other nodes. LOLOR refuses the create and
+      the drop in the apply worker on those nodes, which record the failure
+      in `spock.exception_log`; the node that ran the statement reports
+      success. Turn the setting off in the session that runs these
+      statements.
+    - With Spock 6, these statements stay on the node where you run them.
+

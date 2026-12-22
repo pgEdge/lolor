@@ -4,7 +4,7 @@
 
 - [LOLOR Overview](docs/index.md)
     - [Dropping the Extension](docs/index.md#dropping-the-extension)
-    - [Security](docs/index.md#security)
+    - [Security Considerations](docs/index.md#security-considerations)
     - [Limitations](docs/index.md#limitations)
 - [Building and Installing LOLOR](docs/install_configure.md)
     - [Configuring LOLOR](docs/install_configure.md#configuring-lolor)
@@ -102,7 +102,7 @@ tasks:
   an earlier version.
 - [LOLOR Functions](docs/functions.md) describes the management functions
   in the `lolor` schema.
-- [Security](docs/index.md#security) and
+- [Security Considerations](docs/index.md#security-considerations) and
   [Limitations](docs/index.md#limitations) list the restrictions to review
   before you use LOLOR.
 
