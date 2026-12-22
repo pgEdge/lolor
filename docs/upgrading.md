@@ -100,7 +100,9 @@ Review the following changes in behavior before you upgrade:
   version.
 - `CREATE EXTENSION lolor`, `lolor.enable()`, `lolor.disable()`, the
   migration functions and a drop of an enabled LOLOR require that no other
-  client session is connected to the database. They also refuse to run
+  client session is connected to the database, unless a superuser sets
+  [`lolor.allow_other_sessions`](install_configure/configuration_parameters.md#lolorallow_other_sessions).
+  They also refuse to run
   from anything but a client session, so run them on each node directly
   and do not send them through DDL replication.
 - Spock 5 automatic DDL replication sends `CREATE EXTENSION lolor`, `ALTER
