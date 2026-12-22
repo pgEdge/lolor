@@ -59,6 +59,9 @@ shared_preload_libraries = 'lolor'
 lolor.node = 1
 ```
 
+If lolor isn't preloaded, `CREATE EXTENSION lolor` and `LOAD 'lolor'` fail
+with the error `lolor must be loaded via "shared_preload_libraries"`.
+
 Connect to the database as a superuser, with no other client session
 connected, and create the extension on each node. With Spock 5, turn off
 automatic DDL replication for the statement:
