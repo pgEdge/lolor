@@ -228,14 +228,16 @@ step 1 lists; replace them with your own names. Then work in this order:
     DROP SUBSCRIPTION mysub;
     ```
 
-    Dropping the subscription also removes its slot, but no other slot.
-    Don't drop a subscription's slot by hand; the subscription then fails to
-    connect. Before you migrate, drop any other logical slot in this
-    database, or wait for its owner to drop it. If Spock is installed in the
-    database, leave slots that use the `spock_output` plugin in place; they
-    don't block the migration. On PostgreSQL 16.0 through 16.3, a logical
-    slot in any database of the cluster blocks the migration. The following
-    query lists the slots in this database that block the migration:
+    Dropping the subscription also removes its slot, but no other slot. Don't
+    drop a subscription's slot by hand; the subscription then fails to connect.
+    Before you migrate, drop any other logical slot in this database, or wait
+    for its owner to drop it. If Spock is installed in the database, leave
+    slots that use the `spock_output` plugin in place; on PostgreSQL 16.4 and
+    later they don't block the migration. On PostgreSQL 16.0 through 16.3,
+    every logical slot in the cluster blocks the migration, including Spock's;
+    update to PostgreSQL 16.4 or later before you migrate. On PostgreSQL 16.4
+    and later, the following query lists the slots in this database that block
+    the migration:
 
     ```sql
     SELECT slot_name, plugin FROM pg_replication_slots
