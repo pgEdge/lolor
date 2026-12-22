@@ -32,7 +32,7 @@ maintenance window.
 ## LOLOR to Native (Before DROP EXTENSION)
 
 In a replicated cluster, first take the LOLOR tables out of replication as
-described in [Dropping the Extension](index.md#dropping-the-extension); the
+described in [Dropping the Extension](../index.md#dropping-the-extension); the
 drop is refused while they are still part of replication. Then move the
 large objects back to native Postgres storage and drop the extension. With
 Spock 5, turn off automatic DDL replication for the drop; otherwise Spock
@@ -108,7 +108,7 @@ anything but a client session. Reconnect client sessions after `enable()` or
 `disable()`: libpq caches the large object function OIDs per connection.
 If a connection that does not use large objects is always present, such as
 an HA manager's, a superuser can set `lolor.allow_other_sessions = on` for
-the session that runs them; see [Limitations](index.md#limitations).
+the session that runs them; see [Limitations](../index.md#limitations).
 
 Two helpers find and repair objects whose roles have been dropped:
 
@@ -178,7 +178,7 @@ In a cluster that already has several nodes, use the following procedure:
     client sessions. Where a connection that never uses large objects is
     always present, such as an HA manager's, a superuser can set
     `lolor.allow_other_sessions = on` for the session that runs the
-    migration; see [Limitations](index.md#limitations). Then let
+    migration; see [Limitations](../index.md#limitations). Then let
     replication catch up on each node:
 
     ```sql
@@ -306,7 +306,7 @@ In a cluster that already has several nodes, use the following procedure:
 
     A subscription without `default` still reports `replicating`, but it
     doesn't carry the LOLOR tables. If a table shows no set, add it as shown
-    in [Configuring LOLOR](install_configure.md#configuring-lolor). If a
+    in [Configuring LOLOR for Replication](../install_configure/index.md#configuring-lolor-for-replication). If a
     subscription lacks `default`, add the set on that subscription's node;
     on n2 the subscription to n1 is `sub_n1_n2`:
 

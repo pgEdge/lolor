@@ -40,7 +40,7 @@ lolor_db=# SELECT * FROM lolor.pg_largeobject_metadata WHERE oid = 200000;
     two objects then conflict in replication. In a cluster, pass 0 or omit
     the OID, and LOLOR assigns an OID that carries the node number. For
     more information, see
-    [LOLOR Configuration Parameters](configuration_parameters.md).
+    [LOLOR Configuration Parameters](../install_configure/configuration_parameters.md).
 
 The following examples import a file and remove the large object:
 

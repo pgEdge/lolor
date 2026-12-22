@@ -8,7 +8,7 @@ such as Spock 5.0; see below. Leave the LOLOR tables empty; the initial
 synchronization copies the large objects into them.
 
 Upgrade every existing node to LOLOR 2.0.0 first, as described in
-[Upgrading to 2.0.0](upgrading.md). LOLOR 1.2.3
+[Upgrading to 2.0.0](../install_configure/upgrading.md). LOLOR 1.2.3
 has no `lolor.pg_largeobject_description` table, which the next step adds to
 `default`, and no `lolor.digest()` or `lolor._acl_or_null()`, which the checks
 below use.
@@ -217,7 +217,7 @@ node, so if you are not sure which kind of release the cluster runs, run
 
 After the join, check that the LOLOR tables are in the `default` set on the new
 node, and add them as shown in
-[Configuring LOLOR](install_configure.md#configuring-lolor) if they are not.
+[Configuring LOLOR for Replication](../install_configure/index.md#configuring-lolor-for-replication) if they are not.
 The other nodes subscribe to
 the new node with the same three sets, so a table in another set only does not
 replicate its large objects to them:

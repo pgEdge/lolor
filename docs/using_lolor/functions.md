@@ -32,7 +32,7 @@ functions are in place.
 
 Both functions refuse while another client session is connected to the
 database; see
-[lolor.allow_other_sessions](configuration_parameters.md#lolorallow_other_sessions).
+[lolor.allow_other_sessions](../install_configure/configuration_parameters.md#lolorallow_other_sessions).
 Reconnect existing client sessions after either call. To check the current
 state, use the following command:
 
@@ -61,7 +61,7 @@ The function returns the following columns:
 
 The `lolor.check_orphans()` function lists the objects in LOLOR storage
 that refer to a role that no longer exists. `DROP ROLE` doesn't see these
-objects; see [Limitations](index.md#limitations).
+objects; see [Limitations](../index.md#limitations).
 
 The function returns the following columns:
 
@@ -101,4 +101,4 @@ collides. For the procedures, see the following sections:
 - [Native to LOLOR (Manual)](migrating.md#native-to-lolor-manual)
 - [LOLOR to Native (Before DROP EXTENSION)](migrating.md#lolor-to-native-before-drop-extension)
 - [Migrating in a Cluster That Already Has Several Nodes](migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
-- [Dropping the Extension](index.md#dropping-the-extension)
+- [Dropping the Extension](../index.md#dropping-the-extension)

@@ -1,7 +1,7 @@
 # LOLOR Configuration Parameters
 
 LOLOR adds three configuration parameters to Postgres; only a superuser can
-change them.
+modify the parameter settings.
 
 The following table describes the LOLOR configuration parameters:
 
@@ -30,7 +30,7 @@ call that needs LOLOR to assign an OID fails with the error
 The node number matters only when LOLOR assigns the OID. An OID that you
 pass to `lo_create()`, `lo_import(text, oid)` or `lo_from_bytea(oid, bytea)`
 is used as given, even with `lolor.node` unset; see
-[Using LOLOR](using_lolor.md).
+[Using LOLOR](../using_lolor/index.md).
 
 ## lolor.allow_other_sessions
 
@@ -46,7 +46,7 @@ runs the operation when a connection that never uses large objects is always
 present, such as an HA manager's. The parameter skips only the count of
 sessions; the locks and the client-session requirement stay. A session that
 used large objects before the switch gets an error and must reconnect. For
-the full rules, see [Limitations](index.md#limitations).
+the full rules, see [Limitations](../index.md#limitations).
 
 ## lolor.allow_unsafe_drop
 
@@ -59,5 +59,5 @@ storage. The drop still puts the native function names back, so native
 large objects work afterward. Use the parameter only when you intend to
 discard the objects; otherwise run `lolor.migrate_to_native()` before the
 drop. For more information, see
-[Migrating Large Objects](migrating.md) and
-[Dropping the Extension](index.md#dropping-the-extension).
+[Migrating Large Objects](../using_lolor/migrating.md) and
+[Dropping the Extension](../index.md#dropping-the-extension).

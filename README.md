@@ -6,16 +6,17 @@
     - [Dropping the Extension](docs/index.md#dropping-the-extension)
     - [Security Considerations](docs/index.md#security-considerations)
     - [Limitations](docs/index.md#limitations)
-- [Building and Installing LOLOR](docs/install_configure.md)
-    - [Configuring LOLOR](docs/install_configure.md#configuring-lolor)
-- [Upgrading LOLOR](docs/upgrading.md)
-    - [Upgrading to 2.0.0](docs/upgrading.md#upgrading-to-200)
-- [Adding a Node to a Cluster That Uses LOLOR](docs/adding_a_node.md)
-- [Migrating Large Objects](docs/migrating.md)
-    - [Migrating in a Cluster with Several Nodes](docs/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
-- [Using LOLOR](docs/using_lolor.md)
-- [LOLOR Configuration Parameters](docs/configuration_parameters.md)
-- [LOLOR Functions](docs/functions.md)
+- [Installing and Configuring LOLOR](docs/install_configure/index.md)
+    - [Configuring LOLOR](docs/install_configure/index.md#configuring-lolor)
+    - [Configuring LOLOR for Replication](docs/install_configure/index.md#configuring-lolor-for-replication)
+    - [LOLOR Configuration Parameters](docs/install_configure/configuration_parameters.md)
+    - [Upgrading LOLOR](docs/install_configure/upgrading.md)
+        - [Upgrading to 2.0.0](docs/install_configure/upgrading.md#upgrading-to-200)
+- [Using LOLOR](docs/using_lolor/index.md)
+- [LOLOR Functions](docs/using_lolor/functions.md)
+- [Migrating Large Objects](docs/using_lolor/migrating.md)
+    - [Migrating in a Cluster with Several Nodes](docs/using_lolor/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
+- [Adding a Node to a Cluster That Uses LOLOR](docs/using_lolor/adding_a_node.md)
 - [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md)
 - [LOLOR Release Notes](docs/lolor_release_notes.md)
 
@@ -49,7 +50,7 @@ make USE_PGXS=1 install
 ```
 
 For more information, see
-[Building and Installing LOLOR](docs/install_configure.md).
+[Installing LOLOR](docs/install_configure/index.md).
 
 ## Configuration
 
@@ -65,7 +66,7 @@ lolor.node = 1
 If LOLOR isn't preloaded, `CREATE EXTENSION lolor` and `LOAD 'lolor'` fail
 with the error `lolor must be loaded via "shared_preload_libraries"`. For
 every setting, see
-[LOLOR Configuration Parameters](docs/configuration_parameters.md).
+[LOLOR Configuration Parameters](docs/install_configure/configuration_parameters.md).
 
 Connect to the database as a superuser, with no other client session
 connected, and create the extension on each node. With Spock 5, turn off
@@ -80,27 +81,27 @@ COMMIT;
 
 To replicate large objects with Spock, add the three LOLOR tables to the
 replication set. For the steps, see
-[Configuring LOLOR](docs/install_configure.md#configuring-lolor) and
-[Adding a Node to a Cluster That Uses LOLOR](docs/adding_a_node.md).
+[Configuring LOLOR for Replication](docs/install_configure/index.md#configuring-lolor-for-replication) and
+[Adding a Node to a Cluster That Uses LOLOR](docs/using_lolor/adding_a_node.md).
 
 ## Using LOLOR
 
 Applications use the standard large object functions, such as `lo_create()`
 and `lo_open()`; LOLOR provides them. For examples, see
-[Using LOLOR](docs/using_lolor.md). The following pages cover the other
+[Using LOLOR](docs/using_lolor/index.md). The following pages cover the other
 tasks:
 
-- [Migrating large objects](docs/migrating.md) describes
+- [Migrating large objects](docs/using_lolor/migrating.md) describes
   how to move existing native large objects into LOLOR storage and back.
-- [Migrating in a cluster that already has several nodes](docs/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
+- [Migrating in a cluster that already has several nodes](docs/using_lolor/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
   describes how to migrate when nodes already hold large objects.
 - [Dropping the extension](docs/index.md#dropping-the-extension) describes
   how to remove LOLOR without losing large objects.
 - [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md) describes how
   to upgrade Postgres to a new major version.
-- [Upgrading LOLOR](docs/upgrading.md) describes how to upgrade LOLOR from
+- [Upgrading LOLOR](docs/install_configure/upgrading.md) describes how to upgrade LOLOR from
   an earlier version.
-- [LOLOR Functions](docs/functions.md) describes the management functions
+- [LOLOR Functions](docs/using_lolor/functions.md) describes the management functions
   in the `lolor` schema.
 - [Security Considerations](docs/index.md#security-considerations) and
   [Limitations](docs/index.md#limitations) list the restrictions to review

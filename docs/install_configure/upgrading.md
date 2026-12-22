@@ -1,7 +1,7 @@
 # Upgrading LOLOR
 
 This page describes how to upgrade LOLOR from an earlier version. Read the
-[LOLOR Release Notes](lolor_release_notes.md) for the changes in each
+[LOLOR Release Notes](../lolor_release_notes.md) for the changes in each
 release before you upgrade.
 
 ## Upgrading to 2.0.0

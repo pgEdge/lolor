@@ -9,25 +9,27 @@ Before you install LOLOR, make sure that each server meets the following
 requirements:
 
 - LOLOR is supported on Postgres versions 16 and later.
-- To replicate large objects between nodes, each node also needs Spock 5 or
-  Spock 6.
-- A source build needs the Postgres build tools (`make` and a C compiler)
+- To replicate large objects with Spock, each node requires Spock 5 or
+  Spock 6. Native logical replication can also replicate the LOLOR tables
+  without Spock.
+- A source build requires the Postgres build tools (`make` and a C compiler)
   and the server development files for your Postgres version.
-- A source build also needs the directory that contains `pg_config` in your
+- A source build also requires the directory that contains `pg_config` in your
   `PATH` environment variable.
 
 ## Installing LOLOR with pgEdge Postgres
 
-LOLOR ships with pgEdge Distributed Postgres and pgEdge Enterprise Postgres, so
-a pgEdge deployment provides the extension for you. The Control Plane installs
-the LOLOR package on each node as part of standard cluster setup. For the
-pgEdge repository and the package for your platform, see the
-[pgEdge Enterprise Postgres documentation](https://docs.pgedge.com/enterprise/).
+Installations of pgEdge Enterprise Postgres automatically include LOLOR. You
+can also add LOLOR to an existing Postgres installation with
+[pgEdge packages](https://docs.pgedge.com/enterprise/) or by
+[building from source](#building-lolor-from-source). The pgEdge package
+repository makes installation extremely convenient by ensuring compatibility
+with your pgEdge Postgres installation and satisfying dependencies.
 
 After installing the package, continue with
-[Configuring Postgres for LOLOR](#configuring-postgres-for-lolor).
+[Configuring LOLOR](#configuring-lolor).
 
-## Building LOLOR from Source
+### Building LOLOR from Source
 
 If you manage Postgres yourself, you can compile and install the extension from
 the [source code](https://github.com/pgEdge/lolor), following the same
@@ -61,21 +63,23 @@ step with `sudo`. Because `sudo` resets `PATH`, pass the `pg_config` path to
 sudo make USE_PGXS=1 install PG_CONFIG=$(command -v pg_config)
 ```
 
-## Configuring Postgres for LOLOR
+## Configuring LOLOR
 
-LOLOR must be loaded when the server starts. Add LOLOR to
-`shared_preload_libraries` in the `postgresql.conf` file, then restart
-PostgreSQL.
+Postgres must load the LOLOR library when the server starts. If the library
+isn't loaded at startup, `CREATE EXTENSION lolor`, `LOAD 'lolor'`, and any
+call to a LOLOR function will fail with the error
+`lolor must be loaded via "shared_preload_libraries"`. To ensure the library
+is loaded, add `lolor` to the `shared_preload_libraries` parameter in the
+`postgresql.conf` file and restart the server.
 
-If the library isn't preloaded, the following commands will fail with the
-error `lolor must be loaded via "shared_preload_libraries"`:
+To configure LOLOR, complete the following steps on each node:
 
-- `CREATE EXTENSION lolor`
-- `LOAD 'lolor'`
-- any call to a LOLOR function
-
-This does not affect the native `pg_catalog.lo_*` functions while LOLOR is not
-installed or is disabled.
+1. [Configure your Postgres server](#configuring-postgres).
+2. [Create the extension](#creating-the-extension).
+3. [Verify the installation](#verifying-the-installation).
+4. To replicate large objects,
+   [configure LOLOR for replication](#configuring-lolor-for-replication) by
+   adding the LOLOR tables to a replication set.
 
 !!! hint
 
@@ -83,11 +87,20 @@ installed or is disabled.
     an object access hook, which is only in place in every backend when the
     library is preloaded.
 
-Add the following line to the `postgresql.conf` file:
+### Configuring Postgres
+
+After installing the extension, add the following line to the
+`postgresql.conf` file:
 
 ```ini
 shared_preload_libraries = 'lolor'
 ```
+
+!!! hint
+
+    Preloading the library doesn't change the native `pg_catalog.lo_*`
+    functions; they work as usual until you create the extension, and whenever
+    LOLOR is disabled.
 
 On a node that also runs Spock, list both libraries in the same setting:
 
@@ -118,12 +131,30 @@ pg_ctl -D /path/to/data -l /path/to/logfile restart
 For a packaged installation, use the restart command for your platform, such
 as `systemctl restart`.
 
-## Creating the Extension
+### Creating the Extension
 
 After updating the server configuration, connect to your Postgres database as a
 superuser and create the extension. `CREATE EXTENSION lolor` renames the native
 large object functions, so LOLOR refuses the command while any other client
-session is connected to the database. Use the following command:
+session is connected to the database. In a cluster, create the extension on
+each node separately. Choose the form for your configuration before you run
+it, and run only one form on each node.
+
+On a Spock 5 cluster, use the following form instead of the plain command. It
+turns off automatic DDL replication for the statement; otherwise Spock sends
+the statement to the other nodes, where LOLOR refuses it in the apply worker.
+Run the following commands on each node:
+
+```sql
+BEGIN;
+SET LOCAL spock.enable_ddl_replication = off;
+CREATE EXTENSION lolor;
+COMMIT;
+```
+
+On a single server, on a Spock 6 cluster, or with native logical replication,
+use the plain command; in a cluster, run it on each node. With Spock 6, the
+statement stays on the node where you run it. Use the following command:
 
 ```sql
 CREATE EXTENSION lolor;
@@ -141,21 +172,7 @@ LOLOR renames any existing methods in `pg_catalog.lo_*` to
 you remove the extension, the renamed `pg_catalog.lo_*_orig` functions are
 restored to their initial names.
 
-In a cluster, create the extension on each node separately. With Spock 5, turn
-off automatic DDL replication for the statement; otherwise Spock sends the
-statement to the other nodes, where LOLOR refuses it in the apply worker. Use
-the following commands on each node:
-
-```sql
-BEGIN;
-SET LOCAL spock.enable_ddl_replication = off;  -- Spock 5 only
-CREATE EXTENSION lolor;
-COMMIT;
-```
-
-With Spock 6, the statement stays on the node where you run it.
-
-## Verifying the Installation
+### Verifying the Installation
 
 After you create the extension, confirm that LOLOR is active in the database.
 The following query returns `t` while the large object functions use LOLOR
@@ -188,7 +205,7 @@ SHOW lolor.node;
 The command returns the value you set for the node; a value of `0` means that
 the parameter is unset.
 
-## Configuring LOLOR
+### Configuring LOLOR for Replication
 
 After you create the extension, you can adjust the search path and add the
 LOLOR tables to a Spock replication set.
@@ -214,17 +231,3 @@ SELECT spock.repset_add_table('default', 'lolor.pg_largeobject');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_metadata');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_description');
 ```
-
-## Next Steps
-
-After you install and configure LOLOR, consult the following documents:
-
-- The [Using LOLOR](using_lolor.md) document describes how applications
-  create and read large objects.
-- The [Adding a Node to a Cluster That Uses LOLOR](adding_a_node.md) document
-  describes how to add a node to a cluster that already replicates large
-  objects.
-- The [Upgrading LOLOR](upgrading.md) document describes how to upgrade from
-  an earlier LOLOR version.
-- The [Migrating Large Objects](migrating.md) document describes how to move
-  existing native large objects into LOLOR storage.
