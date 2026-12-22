@@ -109,8 +109,17 @@ step 1 lists; replace them with your own names. Then work in this order:
     replication sets and add them back; if the query lists nothing, skip
     those parts.
 
-2. Stop publishing the tables. With Spock, remove them from the replication
-    set on every node:
+2. Stop publishing the tables. With Spock, remove them from every
+    replication set that contains them, on every node. The following query
+    lists each replication set that contains a LOLOR table on the node:
+
+    ```sql
+    SELECT set_name, relname FROM spock.tables
+     WHERE nspname = 'lolor' AND set_name IS NOT NULL;
+    ```
+
+    Remove each listed table from each listed set. The tables are usually in
+    the `default` set only; in that case, run the following commands:
 
     ```sql
     SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject');

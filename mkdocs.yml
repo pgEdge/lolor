@@ -57,8 +57,8 @@ nav:
       - LOLOR Configuration Parameters: install_configure/configuration_parameters.md
   - Using LOLOR:
       - using_lolor/index.md
+      - Migrating Large Objects: using_lolor/migrating.md
       - LOLOR Functions: using_lolor/functions.md
-  - Migrating Large Objects: using_lolor/migrating.md
   - Adding a Node to a Cluster That Uses LOLOR: using_lolor/adding_a_node.md
   - Using pg_upgrade with LOLOR: pg_upgrade_with_lolor.md
   - Dropping the Extension: drop_extension.md

@@ -258,3 +258,11 @@ subscriber to the publication:
 ALTER PUBLICATION mypub ADD TABLE lolor.pg_largeobject,
     lolor.pg_largeobject_metadata, lolor.pg_largeobject_description;
 ```
+
+The publication must publish inserts, updates and deletes, which is the
+default. A publication created with a narrower `publish` list doesn't
+replicate LOLOR updates and deletes; use or create a publication that
+publishes all three. `ALTER PUBLICATION ... ADD TABLE` fails on a publication
+created `FOR ALL TABLES`, which already includes the LOLOR tables; in that
+case, run `ALTER SUBSCRIPTION ... REFRESH PUBLICATION` on each subscriber so
+that the subscriptions pick up the tables.

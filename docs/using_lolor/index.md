@@ -1,34 +1,73 @@
 # Using LOLOR
 
-The following command examples demonstrate using LOLOR:
+With LOLOR enabled, the standard large object functions store large objects
+in the LOLOR tables instead of the PostgreSQL system catalogs. When LOLOR
+assigns an OID, it stores the node number from `lolor.node` in the four low
+bits of the OID; `oid::bigint % 16` returns the node number.
 
+The following commands create an empty large object, let LOLOR assign the
+OID, and find the object in the LOLOR metadata table; in the second and third
+queries, use the OID that `lo_creat()` returns:
+
+```sql
+-- Create an empty large object and let the extension assign the OID.
+SELECT lo_creat(-1);
+
+-- Find the object in lolor.pg_largeobject_metadata; the node column
+-- shows the node number stored in the OID.
+SELECT oid, oid::bigint % 16 AS node
+  FROM lolor.pg_largeobject_metadata
+ WHERE oid = 263169;
+
+-- The PostgreSQL system catalog doesn't hold the object.
+SELECT count(*) FROM pg_catalog.pg_largeobject_metadata WHERE oid = 263169;
 ```
--- Create a large object with no data and return the oid:
-lolor_db=# SELECT lo_creat (-1);
- lo_creat 
+
+On a node with `lolor.node` set to `1`, the commands return output similar to
+the following:
+
+```text
+ lo_creat
 ----------
-  1100433
+   263169
 (1 row)
 
--- Querying the lolor schema for related stats:
-lolor_db=# SELECT * FROM lolor.pg_largeobject_metadata WHERE oid = 1100433;
-   oid   | lomowner | lomacl 
----------+----------+--------
- 1100433 |       10 | 
+  oid   | node
+--------+------
+ 263169 |    1
 (1 row)
 
--- Creating an empty large object with oid 200000:
-lolor_db=# SELECT lo_create (200000);
- lo_create 
+ count
+-------
+     0
+(1 row)
+```
+
+When you pass an OID to `lo_create()`, LOLOR uses that OID as given. The
+following commands create an empty large object with OID 200000 and show that
+the OID doesn't carry the node number:
+
+```sql
+-- Create an empty large object with OID 200000.
+SELECT lo_create(200000);
+
+-- Find the object in lolor.pg_largeobject_metadata.
+SELECT oid, oid::bigint % 16 AS node
+  FROM lolor.pg_largeobject_metadata
+ WHERE oid = 200000;
+```
+
+The commands return the following output:
+
+```text
+ lo_create
 -----------
     200000
 (1 row)
 
--- Get related stats
-lolor_db=# SELECT * FROM lolor.pg_largeobject_metadata WHERE oid = 200000;
-  oid   | lomowner | lomacl 
---------+----------+--------
- 200000 |       10 | 
+  oid   | node
+--------+------
+ 200000 |    0
 (1 row)
 ```
 
