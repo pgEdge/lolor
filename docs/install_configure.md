@@ -17,6 +17,7 @@ export PATH=/opt/pg16/bin:$PATH
 
 # compile
 make USE_PGXS=1
+# install; this step might require sudo
 make USE_PGXS=1 install
 ```
 
@@ -24,7 +25,8 @@ lolor must be loaded when the server starts. Add lolor to
 `shared_preload_libraries` in the `postgresql.conf` file, then restart
 PostgreSQL.
 
-If the library isn't preloaded, the following commands will fail:
+If the library isn't preloaded, the following commands fail with the error
+`lolor must be loaded via "shared_preload_libraries"`:
 
 - CREATE EXTENSION lolor
 - LOAD 'lolor'
@@ -46,10 +48,16 @@ shared_preload_libraries = 'lolor'
 After updating the server configuration, connect to your Postgres database as a
 superuser and create the extension. `CREATE EXTENSION lolor` renames the native
 large object functions, so lolor refuses the command while any other client
-session is connected to the database. Use the following command:
+session is connected to the database. Install lolor on each node separately.
+With Spock 5, turn off automatic DDL replication for the statement. Otherwise
+Spock sends it to the other nodes, where lolor refuses it in the apply worker.
+Use the following commands:
 
-```
+```sql
+BEGIN;
+SET LOCAL spock.enable_ddl_replication = off;  -- Spock 5 only
 CREATE EXTENSION lolor;
+COMMIT;
 ```
 
 ## Configuring lolor

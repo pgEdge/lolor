@@ -51,7 +51,9 @@ DROP EXTENSION lolor;
 ```
 
 Both paths preserve OIDs, owners, ACLs, comments and data, and copy pages
-verbatim so sparse large objects stay sparse.
+verbatim so sparse large objects stay sparse. Moving an object to native
+storage also reinstates its `pg_shdepend` entries, so `DROP ROLE`, `REASSIGN
+OWNED` and `DROP OWNED` continue to see it.
 
 `migrate_to_native()` does not require lolor to be enabled; it operates on the
 catalogs directly.
@@ -61,6 +63,10 @@ disabled, the objects still move into lolor storage, and the native
 `pg_catalog.lo_*` functions then report that they do not exist. No data is
 lost; the objects are reachable again after `lolor.enable()`. Enable lolor
 before migrating so that applications never see that state.
+
+Security labels on large objects cannot be represented in lolor storage and
+cannot be reinstated without their label provider, so `migrate_from_native()`
+refuses rather than discarding them. Remove them first if you hit this.
 
 A helper supports verifying a migration across nodes:
 
@@ -126,6 +132,7 @@ Even with spock, migration is refused if a non-spock logical replication slot
 own output plugin and those consumers would still decode the migration DML:
 `migrate_to_native()` raises an `ERROR`, while `migrate_from_native()` warns and
 returns -1 without doing anything.  Drop the offending slots before migrating.
+The check identifies spock's slots by their `spock_output` plugin.
 
 Without spock, the migration DML cannot be excluded from logical decoding, so
 both functions refuse to migrate while logical replication slots exist in the
@@ -155,67 +162,127 @@ existed on one node is therefore still on only that node afterwards. lolor
 replicates changes made from then on, so a later write to that object, or an
 unlink of it, reaches the other nodes as a change to rows they do not have.
 
-Before migrating, count the objects on every node, both those still in native
-storage and any already in lolor storage, to see which nodes hold any:
+Native OIDs are not node-encoded. Each node assigns them from its own counter,
+so two nodes can hold different objects under the same OID. Compare the
+content of every object on every node before you migrate or copy anything.
+The node that holds the most objects does not necessarily hold the right ones.
 
-```sql
-SELECT (SELECT count(*) FROM lolor.native_lo_oids()) AS native,
-       (SELECT count(*) FROM lolor.pg_largeobject_metadata) AS lolor;
-```
+If the database has a single node, install lolor and migrate first, and add
+the other nodes afterwards. The initial synchronization of a new node copies
+the lolor tables, because they are in the replication set.
 
-How to proceed depends on where the native objects are:
+In a cluster that already has several nodes, use the following procedure:
 
-- If the database has a single node, install lolor and migrate first, and add
-  the other nodes afterwards. The initial synchronization of a new node copies
-  the lolor tables, because they are in the replication set.
-- If every node holds the same native objects, for example because the nodes
-  were restored from one backup, migrate on each node. The lolor tables then
-  match without any copying.
-- If one node holds every object, in either storage, migrate on each node
-  that holds native objects, then resynchronize the lolor tables on each other node from that
-  node. The resynchronization replaces the other node's copy of each table:
+1. Stop large object activity on every node, and keep it stopped until the
+    last step succeeds. Then let replication catch up on each node:
 
     ```sql
-    SELECT spock.sub_resync_table('mysub', 'lolor.pg_largeobject_metadata');
-    SELECT spock.sub_resync_table('mysub', 'lolor.pg_largeobject');
-    SELECT spock.sub_resync_table('mysub', 'lolor.pg_largeobject_description');
+    SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_insert_lsn());
     ```
 
-    These calls return before the copy finishes, and each table is empty
-    until its copy completes. Wait for the copies before you compare the
-    nodes:
+2. On every node, list each object in both storages. The first half of the
+    following query reads native storage and returns the same columns as
+    `lolor.digest()`, which reads lolor storage. Each row shows the owner,
+    ACL, comment, size and a hash of the pages:
 
     ```sql
-    SELECT spock.sub_wait_for_sync('mysub');
+    SELECT 'native' AS storage, m.oid AS loid,
+           pg_get_userbyid(m.lomowner) AS lomowner, m.lomacl,
+           obj_description(m.oid, 'pg_largeobject') AS description,
+           coalesce(sum(g.npages), 0)::bigint AS npages,
+           coalesce(sum(g.nbytes), 0)::bigint AS nbytes,
+           md5(coalesce(string_agg(g.grp || ':' || g.hash, ','
+                                   ORDER BY g.grp), '')) AS digest
+      FROM pg_catalog.pg_largeobject_metadata m
+      LEFT JOIN (SELECT d.loid, d.pageno / 100000 AS grp,
+                        count(*) AS npages, sum(length(d.data)) AS nbytes,
+                        md5(string_agg(d.pageno || ':' || md5(d.data), ','
+                                       ORDER BY d.pageno)) AS hash
+                   FROM pg_catalog.pg_largeobject d
+                  GROUP BY d.loid, d.pageno / 100000) g ON g.loid = m.oid
+     GROUP BY m.oid, m.lomowner, m.lomacl
+    UNION ALL
+    SELECT 'lolor', * FROM lolor.digest()
+     ORDER BY loid;
     ```
 
-- If different nodes hold different objects, no node has the complete set and
-  a resynchronization would discard objects. Migrated objects keep their OIDs,
-  and a repair cannot keep two different objects under one OID, so check for
-  shared OIDs first. On every node, collect the OIDs in both storages:
+3. Compare the output of all nodes, ignoring the `storage` column. Each OID
+    falls into one of the following cases:
+
+    - Every node that holds the OID shows the same row; the nodes hold the
+      same object.
+    - Only some nodes hold the OID; step 7 copies it to the other nodes.
+    - Two nodes show different rows for the OID; the nodes hold different
+      objects, or different versions of one object, under one OID.
+
+    If any OID falls into the last case, stop here. Do not migrate,
+    resynchronize or repair; each of those keeps only one of the objects.
+    Resolve each such OID by hand, deciding from what the applications wrote
+    which object each node should hold. For example, re-create one of the
+    objects under an OID that no node uses, and update the application's
+    references to it. Then start again from step 1.
+
+4. On every node, collect the OIDs that the node holds in both storages:
 
     ```sql
-    SELECT oid FROM lolor.native_lo_oids()
+    SELECT oid FROM lolor.native_lo_oids() AS n(oid)
     UNION
     SELECT oid FROM lolor.pg_largeobject_metadata;
     ```
 
-  On each node, pass the other nodes' OIDs to the migration, as in
-  `SELECT lolor.migrate_from_native(peer_oids => ARRAY[...])`. The migration
-  refuses if any of those OIDs is also a native object on this node. Then copy
-  the rows that only one node has to the others, in all three lolor tables,
-  without deleting or overwriting any row. With ACE, run `table-diff` and then
-  `table-repair --bidirectional` on each table; a repair from one source of
-  truth would delete the objects that only the other nodes hold. If the diff
-  shows a row that differs between nodes, stop and resolve it by hand.
+5. On each node that holds native objects, connect directly and migrate
+    them. In `peer_oids`, pass the OIDs from step 4 of every other node.
+    Leave out each OID that step 3 showed as the same object on this node.
+    The migration refuses if any of the OIDs you pass is a native object on
+    this node. If no OID remains, pass `ARRAY[]::oid[]`:
 
-In every case, stop large object activity until the nodes agree. Check the
-result of each migration call: it returns the number of objects it moved, and
--1 when it refused to run because of a logical replication slot, in which case
-nothing moved. Finish by comparing `lolor.digest()` across the nodes. It
-reports each object's owner, ACL and comment, and a hash of its pages that
-includes each page number, so matching output means the lolor tables hold the
-same objects.
+    ```sql
+    SELECT lolor.migrate_from_native(peer_oids => ARRAY[...]::oid[]);
+    ```
+
+    The call returns the number of objects it moved. It returns -1 when it
+    refused to run because of a logical replication slot; in that case
+    nothing moved.
+
+6. Run `lolor.digest()` on every node and compare the output. Every OID that
+    two nodes hold must show the same row; if one doesn't, stop and resolve
+    it as in step 3. Before you copy rows between nodes, also run the role
+    checks described in
+    [Adding a node to a cluster that uses lolor](install_configure.md#adding-a-node-to-a-cluster-that-uses-lolor).
+    Those checks confirm that each role OID names the same role on the
+    source node and on each node that receives the copy.
+
+7. Copy the objects that only some nodes hold. If one node now holds every
+    object, resynchronize the lolor tables on each other node from that
+    node. On each of those nodes, use its subscription to the source node;
+    on n2 the subscription to n1 is `sub_n1_n2`:
+
+    ```sql
+    SELECT spock.sub_resync_table('sub_n1_n2', 'lolor.pg_largeobject_metadata', true);
+    SELECT spock.sub_resync_table('sub_n1_n2', 'lolor.pg_largeobject', true);
+    SELECT spock.sub_resync_table('sub_n1_n2', 'lolor.pg_largeobject_description', true);
+    SELECT spock.table_wait_for_sync('sub_n1_n2', 'lolor.pg_largeobject_metadata');
+    SELECT spock.table_wait_for_sync('sub_n1_n2', 'lolor.pg_largeobject');
+    SELECT spock.table_wait_for_sync('sub_n1_n2', 'lolor.pg_largeobject_description');
+    ```
+
+    The resynchronization truncates each table and copies the source node's
+    rows. Each table is empty until its copy completes, hence the waits.
+
+    If no node holds every object, a resynchronization would discard
+    objects. Copy the rows that only one node has to the others, in all
+    three lolor tables, without deleting or overwriting any row. With ACE,
+    run `table-diff` and then `table-repair --bidirectional` on each table.
+    A repair from one source of truth would delete the objects that only
+    the other nodes hold. If the diff shows a row that differs between
+    nodes, stop and resolve it by hand.
+
+8. Run `lolor.digest()` on every node and compare the output; it must match
+    on every node. Then let the applications use large objects again.
+
+`lolor.digest()` reports each object's owner, ACL and comment, and a hash of
+its pages that includes each page number. Matching output means the lolor
+tables hold the same objects.
 
 ## Dropping the extension
 
@@ -235,81 +302,86 @@ while any other client session is connected to the database, so the
 applications have to be stopped anyway. Then work in this order:
 
 1. Disconnect every application from the database on every node, and let
-   replication catch up. From here until every node has finished, make no
-   large object changes on any node, from an administrator's session
-   either: once the tables leave replication, a change made on one node no
-   longer reaches the others, and the nodes would migrate different data.
-   Then confirm the nodes agree:
+    replication catch up. From here until every node has finished, make no
+    large object changes on any node, from an administrator's session
+    either: once the tables leave replication, a change made on one node no
+    longer reaches the others, and the nodes would migrate different data.
+    Then confirm the nodes agree:
 
-   ```sql
-   SELECT * FROM lolor.digest();   -- run on every node; the output must match
-   ```
+    ```sql
+    SELECT * FROM lolor.digest();   -- run on every node; the output must match
+    ```
 
 2. Stop publishing the tables. With Spock, remove them from the replication
-   set on every provider node that publishes them:
+    set on every provider node that publishes them:
 
-   ```sql
-   SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject');
-   SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject_metadata');
-   SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject_description');
-   ```
+    ```sql
+    SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject');
+    SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject_metadata');
+    SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject_description');
+    ```
 
-   With native logical replication, drop them from the publication instead:
+    With native logical replication, drop them from the publication instead:
 
-   ```sql
-   ALTER PUBLICATION mypub DROP TABLE lolor.pg_largeobject, lolor.pg_largeobject_metadata,
-       lolor.pg_largeobject_description;
-   ```
+    ```sql
+    ALTER PUBLICATION mypub DROP TABLE lolor.pg_largeobject, lolor.pg_largeobject_metadata,
+        lolor.pg_largeobject_description;
+    ```
 
-   A publication created `FOR TABLES IN SCHEMA lolor` drops them with
-   `ALTER PUBLICATION mypub DROP TABLES IN SCHEMA lolor`. A `FOR ALL
-   TABLES` publication publishes them for as long as it exists: drop it,
-   or recreate it with an explicit table list.
+    A publication created `FOR TABLES IN SCHEMA lolor` drops them with
+    `ALTER PUBLICATION mypub DROP TABLES IN SCHEMA lolor`. A `FOR ALL
+    TABLES` publication publishes them for as long as it exists: drop it,
+    or recreate it with an explicit table list.
 
 3. Stop subscribing to them. A node that synchronized the tables when its
-   spock subscription was created still counts them as replicated; refresh
-   the subscription on that node so it forgets tables that are no longer in
-   the provider's replication sets:
+    spock subscription was created still counts them as replicated; refresh
+    the subscription on that node so it forgets tables that are no longer in
+    the provider's replication sets:
 
-   ```sql
-   SELECT spock.sub_alter_sync('mysub');
-   ```
+    ```sql
+    SELECT spock.sub_alter_sync('mysub');
+    ```
 
-   A native subscription is refreshed with:
+    A native subscription is refreshed with:
 
-   ```sql
-   ALTER SUBSCRIPTION mysub REFRESH PUBLICATION;
-   ```
+    ```sql
+    ALTER SUBSCRIPTION mysub REFRESH PUBLICATION;
+    ```
 
-   From here no node publishes the tables and no subscription expects
-   changes for them, so the order in which the nodes finish the last step
-   does not matter.
+    From here no node publishes the tables and no subscription expects
+    changes for them, so the order in which the nodes finish the last step
+    does not matter.
 
 4. On each node, connecting to it directly as the only client session,
-   migrate the data out and drop the extension. With spock the migration
-   runs in repair mode and is not replicated:
+    migrate the data out and drop the extension. With spock the migration
+    runs in repair mode and is not replicated. With Spock 5, also turn off
+    automatic DDL replication for the drop. Otherwise Spock sends the drop to
+    the other nodes, where lolor refuses it in the apply worker:
 
-   ```sql
-   SELECT lolor.migrate_to_native();
-   DROP EXTENSION lolor;
-   ```
+    ```sql
+    SELECT lolor.migrate_to_native();
+    BEGIN;
+    SET LOCAL spock.enable_ddl_replication = off;  -- Spock 5 only
+    DROP EXTENSION lolor;
+    COMMIT;
+    ```
 
-   The migration refuses while a logical replication slot of any plugin
-   other than spock's exists in the database, and a native subscription
-   keeps its slot on the publisher even when refreshed or disabled. Drop
-   the native subscriptions that point at the node, which removes their
-   slots, before migrating there. Keep the applications disconnected until
-   every node has finished and the subscriptions are created again, and
-   create them `WITH (copy_data = false)`: the subscriber already holds the
-   data, so the default copy would fail on a duplicate key or add the rows
-   a second time. A change made to a published table while its
-   subscription was gone does not reach the subscriber; bring that table
-   back in line by hand before replication resumes.
+    The migration refuses while a logical replication slot of any plugin
+    other than spock's exists in the database, and a native subscription
+    keeps its slot on the publisher even when refreshed or disabled. Drop
+    the native subscriptions that point at the node, which removes their
+    slots, before migrating there. Keep the applications disconnected until
+    every node has finished and the subscriptions are created again, and
+    create them `WITH (copy_data = false)`: the subscriber already holds the
+    data, so the default copy would fail on a duplicate key or add the rows
+    a second time. A change made to a published table while its
+    subscription was gone does not reach the subscriber; bring that table
+    back in line by hand before replication resumes.
 
-   Where a connection that never uses large objects is always present,
-   such as an HA manager's, a superuser can set
-   `lolor.allow_other_sessions = on` in the session that runs these
-   statements; see [Limitations](#limitations).
+    Where a connection that never uses large objects is always present,
+    such as an HA manager's, a superuser can set
+    `lolor.allow_other_sessions = on` in the session that runs these
+    statements; see [Limitations](#limitations).
 
 Without replication there is a single node: disconnect the applications,
 then run `lolor.migrate_to_native()` and `DROP EXTENSION lolor` as the only

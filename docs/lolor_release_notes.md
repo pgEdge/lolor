@@ -58,6 +58,7 @@ objects until step 5 is complete on every node:
     ALTER EXTENSION lolor UPDATE;
     COMMIT;
     ```
+
 5. If the lolor tables are replicated, add the new comment table wherever
    the other lolor tables are replicated. Skip this step on a database that
    does not replicate them. With Spock, add it to the replication set that
