@@ -81,29 +81,52 @@ The commands return the following output:
     more information, see
     [LOLOR Configuration Parameters](../install_configure/configuration_parameters.md).
 
-The following examples import a file and remove the large object:
+The `lo_import()` function reads a file on the database server host, not on
+the client; the server process must be able to read the file. LOLOR revokes
+`EXECUTE` on `lo_import()` and `lo_export()` from `PUBLIC`, so a
+non-superuser needs that privilege granted; for more information, see
+[Security Considerations](../index.md#security-considerations).
 
+In the following example, `/tmp/example.txt` is a placeholder for a file on
+the server host; in the second query, use the OID that `lo_import()` returns.
+The following commands store a server-side file as a large object without
+sending it through the client, and show the data that LOLOR stores:
+
+```sql
+-- Import a file on the server host as a new large object.
+SELECT lo_import('/tmp/example.txt');
+
+-- Show the data pages that LOLOR stores for the object.
+SELECT * FROM lolor.pg_largeobject WHERE loid = 263185;
 ```
--- Import an operating system file as a large object:
-lolor_db=# SELECT lo_import ('/etc/os-release');
+
+For a file that contains the line `Hello from LOLOR.`, the commands return
+output similar to the following:
+
+```text
  lo_import
 -----------
-   1100449
+    263185
 (1 row)
 
--- Return information about the large object:
-lolor_db=# SELECT * FROM
-        lolor.pg_largeobject where loid = 1100449;
-  loid   | pageno | data                                                                  
- 1100449 |      0 | \x5052455454595f4e414d453d2244656269616e20474e552f4c696e75782031322028626f6f6b776f726d29220a4e414d453d2244656269616e20474e552f4c696e7578220a56455
-253494f4e5f49443d223132220a56455253494f4e3d2231322028626f6f6b776f726d29220a56455253494f4e5f434f44454e414d453d626f6f6b776f726d0a49443d64656269616e0a484f4d455f55524c3d
-2268747470733a2f2f7777772e64656269616e2e6f72672f220a535550504f52545f55524c3d2268747470733a2f2f7777772e64656269616e2e6f72672f737570706f7274220a4255475f5245504f52545f5
-5524c3d2268747470733a2f2f627567732e64656269616e2e6f72672f220a
+  loid  | pageno |                  data
+--------+--------+----------------------------------------
+ 263185 |      0 | \x48656c6c6f2066726f6d204c4f4c4f522e0a
 (1 row)
+```
 
--- Unlink a large object:
-lolor_db=# SELECT lo_unlink (1100449);
- lo_unlink 
+The following command removes the large object and its data from the LOLOR
+tables when you no longer need it; use the OID that `lo_import()` returns:
+
+```sql
+-- Remove the large object and its data.
+SELECT lo_unlink(263185);
+```
+
+The command returns `1` when it removes the object:
+
+```text
+ lo_unlink
 -----------
          1
 (1 row)
