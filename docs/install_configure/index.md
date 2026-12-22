@@ -79,7 +79,7 @@ To configure LOLOR, complete the following steps on each node:
 3. [Verify the installation](#verifying-the-installation).
 4. To replicate large objects,
    [configure LOLOR for replication](#configuring-lolor-for-replication) by
-   adding the LOLOR tables to a replication set.
+   adding the LOLOR tables to a Spock replication set or a publication.
 
 !!! hint
 
@@ -89,8 +89,9 @@ To configure LOLOR, complete the following steps on each node:
 
 ### Configuring Postgres
 
-After installing the extension, add the following line to the
-`postgresql.conf` file:
+After installing the extension, add `lolor` to the
+`shared_preload_libraries` parameter in the `postgresql.conf` file. If the
+parameter isn't set yet, add the following line:
 
 ```ini
 shared_preload_libraries = 'lolor'
@@ -101,6 +102,14 @@ shared_preload_libraries = 'lolor'
     Preloading the library doesn't change the native `pg_catalog.lo_*`
     functions; they work as usual until you create the extension, and whenever
     LOLOR is disabled.
+
+If the parameter already lists other libraries, add `lolor` to the list
+instead of replacing the setting; Postgres uses only the last line that sets
+a parameter. For example:
+
+```ini
+shared_preload_libraries = 'pg_stat_statements,lolor'
+```
 
 On a node that also runs Spock, list both libraries in the same setting:
 
@@ -208,7 +217,7 @@ the parameter is unset.
 ### Configuring LOLOR for Replication
 
 After you create the extension, you can adjust the search path and add the
-LOLOR tables to a Spock replication set.
+LOLOR tables to a Spock replication set or to a publication.
 
 You can also change the `search_path` to pick large object related tables from
 the `lolor` schema:
@@ -230,4 +239,22 @@ does not receive the comments. Connect to the LOLOR database and add them with
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_metadata');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_description');
+```
+
+With native logical replication, add the same three tables to a publication
+on each publisher. Use the following command to create a publication that
+includes them:
+
+```sql
+CREATE PUBLICATION mypub FOR TABLE lolor.pg_largeobject,
+    lolor.pg_largeobject_metadata, lolor.pg_largeobject_description;
+```
+
+To add the tables to an existing publication instead, use the following
+command, and then run `ALTER SUBSCRIPTION mysub REFRESH PUBLICATION` on each
+subscriber to the publication:
+
+```sql
+ALTER PUBLICATION mypub ADD TABLE lolor.pg_largeobject,
+    lolor.pg_largeobject_metadata, lolor.pg_largeobject_description;
 ```

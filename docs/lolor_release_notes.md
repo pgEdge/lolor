@@ -5,7 +5,7 @@
 LOLOR version 2.0.0 adds supported migration of large objects into and out of
 LOLOR storage, makes removal of the extension safe, and fixes two defects that
 affect security and role management. This release changes how the LOLOR library
-is loaded; read [Upgrading LOLOR](install_configure/upgrading.md) before you
+is loaded; read [Upgrading to LOLOR 2.0.0](upgrading.md) before you
 install the new files.
 
 The release is numbered 2.0.0, and not 1.3.0, because an existing
@@ -37,7 +37,7 @@ The following list summarizes the most important changes in this release:
 ### Upgrading to 2.0.0
 
 For the steps to upgrade from 1.2.3 to 2.0.0, see
-[Upgrading LOLOR](install_configure/upgrading.md#upgrading-to-200).
+[Upgrading to LOLOR 2.0.0](upgrading.md).
 
 ### Adding a Node
 

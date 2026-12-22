@@ -3,21 +3,20 @@
 ## Table of Contents
 
 - [LOLOR Overview](docs/index.md)
-    - [Dropping the Extension](docs/index.md#dropping-the-extension)
     - [Security Considerations](docs/index.md#security-considerations)
     - [Limitations](docs/index.md#limitations)
+- [Upgrading to LOLOR 2.0.0](docs/upgrading.md)
 - [Installing and Configuring LOLOR](docs/install_configure/index.md)
     - [Configuring LOLOR](docs/install_configure/index.md#configuring-lolor)
     - [Configuring LOLOR for Replication](docs/install_configure/index.md#configuring-lolor-for-replication)
     - [LOLOR Configuration Parameters](docs/install_configure/configuration_parameters.md)
-    - [Upgrading LOLOR](docs/install_configure/upgrading.md)
-        - [Upgrading to 2.0.0](docs/install_configure/upgrading.md#upgrading-to-200)
 - [Using LOLOR](docs/using_lolor/index.md)
     - [LOLOR Functions](docs/using_lolor/functions.md)
 - [Migrating Large Objects](docs/using_lolor/migrating.md)
     - [Migrating in a Cluster with Several Nodes](docs/using_lolor/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
 - [Adding a Node to a Cluster That Uses LOLOR](docs/using_lolor/adding_a_node.md)
 - [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md)
+- [Dropping the Extension](docs/drop_extension.md)
 - [LOLOR Release Notes](docs/lolor_release_notes.md)
 
 LOLOR is an extension that makes Postgres large objects compatible with
@@ -95,11 +94,11 @@ tasks:
   how to move existing native large objects into LOLOR storage and back.
 - [Migrating in a cluster that already has several nodes](docs/using_lolor/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
   describes how to migrate when nodes already hold large objects.
-- [Dropping the extension](docs/index.md#dropping-the-extension) describes
+- [Dropping the extension](docs/drop_extension.md) describes
   how to remove LOLOR without losing large objects.
 - [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md) describes how
   to upgrade Postgres to a new major version.
-- [Upgrading LOLOR](docs/install_configure/upgrading.md) describes how to upgrade LOLOR from
+- [Upgrading to LOLOR 2.0.0](docs/upgrading.md) describes how to upgrade LOLOR from
   an earlier version.
 - [LOLOR Functions](docs/using_lolor/functions.md) describes the management functions
   in the `lolor` schema.

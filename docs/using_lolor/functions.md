@@ -101,4 +101,4 @@ collides. For the procedures, see the following sections:
 - [Native to LOLOR (Manual)](migrating.md#native-to-lolor-manual)
 - [LOLOR to Native (Before DROP EXTENSION)](migrating.md#lolor-to-native-before-drop-extension)
 - [Migrating in a Cluster That Already Has Several Nodes](migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
-- [Dropping the Extension](../index.md#dropping-the-extension)
+- [Dropping the Extension](../drop_extension.md)

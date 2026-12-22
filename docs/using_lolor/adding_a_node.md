@@ -8,7 +8,7 @@ such as Spock 5.0; see below. Leave the LOLOR tables empty; the initial
 synchronization copies the large objects into them.
 
 Upgrade every existing node to LOLOR version 2.0.0 first, as described in
-[Upgrading to 2.0.0](../install_configure/upgrading.md). LOLOR version 1.2.3
+[Upgrading to LOLOR 2.0.0](../upgrading.md). LOLOR version 1.2.3
 has no `lolor.pg_largeobject_description` table, which the next step adds to
 `default`, and no `lolor.digest()` or `lolor._acl_or_null()`, which the checks
 below use.

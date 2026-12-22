@@ -1,7 +1,9 @@
 # Migrating Large Objects
 
-In LOLOR version 2.0.0 and later, dropping the extension never removes data;
-the drop is refused while any object remains in LOLOR storage.
+In LOLOR version 2.0.0 and later, dropping the extension never removes data
+unless a superuser sets
+[`lolor.allow_unsafe_drop`](../install_configure/configuration_parameters.md#lolorallow_unsafe_drop).
+Otherwise, the drop is refused while any object remains in LOLOR storage.
 
 ## Native to LOLOR (Manual)
 
@@ -30,7 +32,7 @@ maintenance window.
 ## LOLOR to Native (Before DROP EXTENSION)
 
 In a replicated cluster, first take the LOLOR tables out of replication as
-described in [Dropping the Extension](../index.md#dropping-the-extension); the
+described in [Dropping the Extension](../drop_extension.md); the
 drop is refused while they are still part of replication. Then move the
 large objects back to native Postgres storage and drop the extension. With
 Spock 5, turn off automatic DDL replication for the drop; otherwise Spock

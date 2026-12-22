@@ -60,4 +60,4 @@ large objects work afterward. Use the parameter only when you intend to
 discard the objects; otherwise run `lolor.migrate_to_native()` before the
 drop. For more information, see
 [Migrating Large Objects](../using_lolor/migrating.md) and
-[Dropping the Extension](../index.md#dropping-the-extension).
+[Dropping the Extension](../drop_extension.md).

@@ -1,17 +1,18 @@
-# Upgrading LOLOR
+# Upgrading to LOLOR 2.0.0
 
-This page describes how to upgrade LOLOR from an earlier version. Read the
-[LOLOR Release Notes](../lolor_release_notes.md) for the changes in each
-release before you upgrade.
+This page describes how to upgrade LOLOR from an earlier version.
 
-## Upgrading to 2.0.0
-
-LOLOR version 2.0.0 protects your large objects when the extension is dropped.
-Earlier versions dropped the LOLOR tables and silently discarded every object
-in them. LOLOR version 2.0.0 refuses the drop while any object remains in LOLOR
-storage, while the LOLOR tables are part of replication, or while other client
-sessions are connected; for the full list of changes, see the
-[LOLOR Release Notes](../lolor_release_notes.md).
+Unlike earlier versions, which dropped the LOLOR tables and silently discarded
+every object in them, LOLOR version 2.0.0 protects your large objects when the
+extension is dropped. LOLOR version 2.0.0 refuses to drop the extension while
+any object remains in LOLOR storage or while the LOLOR tables are part of
+replication, unless a superuser sets
+[`lolor.allow_unsafe_drop`](install_configure/configuration_parameters.md#lolorallow_unsafe_drop).
+It also refuses the drop while other client sessions are connected, unless a
+superuser sets
+[`lolor.allow_other_sessions`](install_configure/configuration_parameters.md#lolorallow_other_sessions).
+For the full list of changes, see the
+[LOLOR Release Notes](lolor_release_notes.md).
 
 You must be a superuser to perform an upgrade. During the upgrade process, you
 will be required to perform a server restart on each node. Complete steps 1
