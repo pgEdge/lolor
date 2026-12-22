@@ -174,20 +174,21 @@ The following points summarize what changes with 2.0.0:
   `lolor.node` value before the join, on every Spock version.
 - The Z0DAN `add_node` procedure of Spock 5.0 refuses a new node that has
   lolor installed, and stops with `Exiting add_node: Database <name> has
-  the lolor extension installed or remaining lolor user data`; see [spock
-  issue 816](https://github.com/pgEdge/spock/issues/816). With Spock 5.0,
-  do not create the extension on the new node. Instead, turn on
+  the lolor extension installed or remaining lolor user data`. With Spock
+  5.0, do not create the extension on the new node. Instead, turn on
   `lolor.allow_other_sessions` there with `ALTER SYSTEM` for the length of
   the join, so that the structure synchronization can create the extension,
   and reset the setting afterwards.
-- With Spock 5.1 and later, create the extension on the new node before
-  the join and leave `lolor.allow_other_sessions` off. Spock 5.1 includes
-  the fix for that issue ([spock pull
-  request 817](https://github.com/pgEdge/spock/pull/817)) and stops with
-  `Please run CREATE EXTENSION lolor on the new node first` when the
-  extension is missing; the structure synchronization cannot create it,
-  because lolor refuses `CREATE EXTENSION` while the session that adds the
-  node is connected.
+- A Spock release whose `add_node` accepts a new node with lolor installed
+  instead stops with an error that ends `Please run CREATE EXTENSION lolor
+  on the new node first` when the new node lacks it. On such a release,
+  create the extension on the new node before the join and leave
+  `lolor.allow_other_sessions` off. The structure synchronization cannot
+  create the extension there, because lolor refuses `CREATE EXTENSION`
+  while the session that adds the node is connected.
+- Both refusals happen before `add_node` changes any node. If you are not
+  sure which kind of Spock release the cluster runs, run `add_node` and
+  follow the steps for the error it reports.
 - Stop large object activity on every node from before the checks until the
   new node passes the checks after the join, and compare `lolor.digest()` on
   the new node and on the source node when the join completes.
