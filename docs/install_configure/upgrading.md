@@ -6,10 +6,10 @@ release before you upgrade.
 
 ## Upgrading to 2.0.0
 
-The upgrade needs a restart and a superuser. Perform steps 1 through 4 on
-every node, and connect to each node directly for the SQL steps. Perform
-step 5 only after every node has completed step 4, and do not migrate large
-objects until step 5 is complete on every node:
+To upgrade, you need superuser access and a server restart on each node.
+Complete steps 1 through 4 on every node, connecting to each node directly for
+the SQL steps. Start step 5 only after every node has finished step 4, and
+don't migrate large objects until every node has finished step 5:
 
 1. Install the new LOLOR package or library files on the server and on each
    of its physical standbys.
