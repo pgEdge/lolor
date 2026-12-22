@@ -46,14 +46,17 @@ objects until step 5 is complete on every node:
    server and on each standby.
 3. Restart the server and each standby.
 4. Update the extension as a superuser in every database that has lolor.
-   With Spock 5, turn off automatic DDL replication in the session first;
+   With Spock 5, turn off automatic DDL replication for the update;
    otherwise Spock sends the update to the other nodes, where it fails on
    any node that does not yet preload the 2.0.0 library and is recorded in
-   `spock.exception_log`:
+   `spock.exception_log`. `SET LOCAL` keeps the setting off only until the
+   transaction ends, so later DDL in the same session is replicated again:
 
     ```sql
-    SET spock.enable_ddl_replication = off;  -- Spock 5 only
+    BEGIN;
+    SET LOCAL spock.enable_ddl_replication = off;  -- Spock 5 only
     ALTER EXTENSION lolor UPDATE;
+    COMMIT;
     ```
 5. If the lolor tables are replicated, add the new comment table wherever
    the other lolor tables are replicated. Skip this step on a database that
