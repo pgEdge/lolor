@@ -1,39 +1,39 @@
-# lolor
+# LOLOR
 
 ## Table of Contents
 
-- [lolor Overview](docs/index.md)
-    - [Migrating Large Objects](docs/index.md#migrating-large-objects)
-    - [Migrating in a Cluster with Several Nodes](docs/index.md#migrating-in-a-cluster-that-already-has-several-nodes)
+- [LOLOR Overview](docs/index.md)
     - [Dropping the Extension](docs/index.md#dropping-the-extension)
     - [Security](docs/index.md#security)
     - [Limitations](docs/index.md#limitations)
-- [Building and Installing lolor](docs/install_configure.md)
-    - [Configuring lolor](docs/install_configure.md#configuring-lolor)
-    - [Adding a Node to a Cluster](docs/install_configure.md#adding-a-node-to-a-cluster-that-uses-lolor)
-- [Using lolor](docs/using_lolor.md)
-- [Using pg_upgrade with lolor](docs/pg_upgrade_with_lolor.md)
-- [lolor Release Notes](docs/lolor_release_notes.md)
+- [Building and Installing LOLOR](docs/install_configure.md)
+    - [Configuring LOLOR](docs/install_configure.md#configuring-lolor)
+- [Adding a Node to a Cluster That Uses LOLOR](docs/adding_a_node.md)
+- [Migrating Large Objects](docs/migrating.md)
+    - [Migrating in a Cluster with Several Nodes](docs/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
+- [Using LOLOR](docs/using_lolor.md)
+- [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md)
+- [LOLOR Release Notes](docs/lolor_release_notes.md)
     - [Upgrading to 2.0.0](docs/lolor_release_notes.md#upgrading-to-200)
 
-lolor is an extension that makes Postgres large objects compatible with
+LOLOR is an extension that makes Postgres large objects compatible with
 logical replication.
 
 Postgres stores large objects in the
 [pg_largeobject](https://www.postgresql.org/docs/current/catalog-pg-largeobject.html)
 catalog table. Large objects stored in catalog tables require special
-handling during replication. lolor stores large objects in ordinary tables
+handling during replication. LOLOR stores large objects in ordinary tables
 in the `lolor` schema instead, so a replication tool such as Spock can
-replicate them. When lolor assigns an OID, the OID carries the node number
+replicate them. When LOLOR assigns an OID, the OID carries the node number
 set in `lolor.node`, so that objects created on different nodes do not
 collide.
 
-lolor requires Postgres 16 or newer.
+LOLOR requires Postgres 16 or newer.
 
 ## Installation
 
-lolor ships with pgEdge Distributed Postgres and pgEdge Enterprise Postgres.
-To build lolor from source, make sure that the directory that holds
+LOLOR ships with pgEdge Distributed Postgres and pgEdge Enterprise Postgres.
+To build LOLOR from source, make sure that the directory that holds
 `pg_config` is in your `PATH`. Then use the following commands:
 
 ```bash
@@ -46,11 +46,11 @@ make USE_PGXS=1 install
 ```
 
 For more information, see
-[Building and Installing lolor](docs/install_configure.md).
+[Building and Installing LOLOR](docs/install_configure.md).
 
 ## Configuration
 
-lolor must be loaded when the server starts. Add the following settings to
+LOLOR must be loaded when the server starts. Add the following settings to
 `postgresql.conf`, giving each node in a cluster a different `lolor.node`
 value from 1 to 15, and then restart Postgres:
 
@@ -59,7 +59,7 @@ shared_preload_libraries = 'lolor'
 lolor.node = 1
 ```
 
-If lolor isn't preloaded, `CREATE EXTENSION lolor` and `LOAD 'lolor'` fail
+If LOLOR isn't preloaded, `CREATE EXTENSION lolor` and `LOAD 'lolor'` fail
 with the error `lolor must be loaded via "shared_preload_libraries"`.
 
 Connect to the database as a superuser, with no other client session
@@ -73,31 +73,31 @@ CREATE EXTENSION lolor;
 COMMIT;
 ```
 
-To replicate large objects with Spock, add the three lolor tables to the
+To replicate large objects with Spock, add the three LOLOR tables to the
 replication set. For the steps, see
-[Configuring lolor](docs/install_configure.md#configuring-lolor) and
-[Adding a node to a cluster that uses lolor](docs/install_configure.md#adding-a-node-to-a-cluster-that-uses-lolor).
+[Configuring LOLOR](docs/install_configure.md#configuring-lolor) and
+[Adding a Node to a Cluster That Uses LOLOR](docs/adding_a_node.md).
 
-## Using lolor
+## Using LOLOR
 
 Applications use the standard large object functions, such as `lo_create()`
-and `lo_open()`; lolor provides them. For examples, see
-[Using lolor](docs/using_lolor.md). The following pages cover the other
+and `lo_open()`; LOLOR provides them. For examples, see
+[Using LOLOR](docs/using_lolor.md). The following pages cover the other
 tasks:
 
-- [Migrating large objects](docs/index.md#migrating-large-objects) describes
-  how to move existing native large objects into lolor storage and back.
-- [Migrating in a cluster that already has several nodes](docs/index.md#migrating-in-a-cluster-that-already-has-several-nodes)
+- [Migrating large objects](docs/migrating.md) describes
+  how to move existing native large objects into LOLOR storage and back.
+- [Migrating in a cluster that already has several nodes](docs/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes)
   describes how to migrate when nodes already hold large objects.
 - [Dropping the extension](docs/index.md#dropping-the-extension) describes
-  how to remove lolor without losing large objects.
-- [Using pg_upgrade with lolor](docs/pg_upgrade_with_lolor.md) describes how
+  how to remove LOLOR without losing large objects.
+- [Using pg_upgrade with LOLOR](docs/pg_upgrade_with_lolor.md) describes how
   to upgrade Postgres to a new major version.
 - [Upgrading to 2.0.0](docs/lolor_release_notes.md#upgrading-to-200)
-  describes how to upgrade lolor from an earlier version.
+  describes how to upgrade LOLOR from an earlier version.
 - [Security](docs/index.md#security) and
   [Limitations](docs/index.md#limitations) list the restrictions to review
-  before you use lolor.
+  before you use LOLOR.
 
 ## Documentation
 
@@ -114,7 +114,7 @@ For more information, visit [docs.pgedge.com](https://docs.pgedge.com).
 
 ## Support & Resources
 
-For the lolor documentation, see the [lolor Overview](docs/index.md). To
+For the LOLOR documentation, see the [LOLOR Overview](docs/index.md). To
 report an issue with the software, visit:
 
 [https://github.com/pgEdge/lolor/issues](https://github.com/pgEdge/lolor/issues)

@@ -1,10 +1,10 @@
-# lolor Release Notes
+# LOLOR Release Notes
 
-## lolor 2.0.0
+## LOLOR 2.0.0
 
-lolor 2.0.0 adds supported migration of large objects into and out of lolor
+LOLOR 2.0.0 adds supported migration of large objects into and out of LOLOR
 storage, makes removal of the extension safe, and fixes two defects that
-affect security and role management. This release changes how the lolor
+affect security and role management. This release changes how the LOLOR
 library is loaded; read the upgrade steps before you install the new files.
 
 The release is numbered 2.0.0, and not 1.3.0, because an existing
@@ -18,12 +18,12 @@ The following list summarizes the most important changes in this release:
 
 - Two new functions, `lolor.migrate_from_native()` and
   `lolor.migrate_to_native()`, move large objects between native Postgres
-  storage and lolor storage in either direction without loss.
+  storage and LOLOR storage in either direction without loss.
 - A drop of the extension no longer discards large objects. Earlier
-  versions dropped the lolor tables together with their contents; the drop
-  is now refused while lolor storage holds objects or while the lolor
+  versions dropped the LOLOR tables together with their contents; the drop
+  is now refused while LOLOR storage holds objects or while the LOLOR
   tables are replicated.
-- lolor must now be listed in `shared_preload_libraries`. This change
+- LOLOR must now be listed in `shared_preload_libraries`. This change
   requires a configuration change and a restart during the upgrade.
 - A security fix revokes `EXECUTE` on `lo_import()` and `lo_export()` from
   `PUBLIC`. Versions 1.0 through 1.2.3 left both functions open to every
@@ -31,7 +31,7 @@ The following list summarizes the most important changes in this release:
 - `DROP ROLE` no longer fails with "unrecognized object class" for a role
   that created a large object.
 - The extension is no longer marked `trusted`; only a superuser can install
-  or update lolor.
+  or update LOLOR.
 
 ### Upgrading to 2.0.0
 
@@ -40,12 +40,12 @@ every node, and connect to each node directly for the SQL steps. Perform
 step 5 only after every node has completed step 4, and do not migrate large
 objects until step 5 is complete on every node:
 
-1. Install the new lolor package or library files on the server and on each
+1. Install the new LOLOR package or library files on the server and on each
    of its physical standbys.
 2. Add `lolor` to `shared_preload_libraries` in `postgresql.conf` on the
    server and on each standby.
 3. Restart the server and each standby.
-4. Update the extension as a superuser in every database that has lolor.
+4. Update the extension as a superuser in every database that has LOLOR.
    With Spock 5, turn off automatic DDL replication for the update;
    otherwise Spock sends the update to the other nodes, where it fails on
    any node that does not yet preload the 2.0.0 library and is recorded in
@@ -59,17 +59,17 @@ objects until step 5 is complete on every node:
     COMMIT;
     ```
 
-5. If the lolor tables are replicated, add the new comment table wherever
-   the other lolor tables are replicated. Skip this step on a database that
+5. If the LOLOR tables are replicated, add the new comment table wherever
+   the other LOLOR tables are replicated. Skip this step on a database that
    does not replicate them. With Spock, add it to the replication set that
-   holds the other lolor tables:
+   holds the other LOLOR tables:
 
     ```sql
     SELECT spock.repset_add_table('default',
                                   'lolor.pg_largeobject_description');
     ```
 
-    With a native publication that lists the lolor tables, add it to the
+    With a native publication that lists the LOLOR tables, add it to the
     publication, then refresh each subscription to it on the subscribers:
 
     ```sql
@@ -95,13 +95,13 @@ then continue with steps 1, 3, 4 and 5. This order costs a second restart.
 
 Review the following changes in behavior before you upgrade:
 
-- lolor refuses to load on demand. `CREATE EXTENSION lolor`, `LOAD 'lolor'`
-  and any call that reaches a lolor function fail with
+- LOLOR refuses to load on demand. `CREATE EXTENSION lolor`, `LOAD 'lolor'`
+  and any call that reaches a LOLOR function fail with
   `lolor must be loaded via "shared_preload_libraries"` unless the library
   is preloaded. Between step 1 and step 3, a new session that uses a large
   object receives that error unless the old library is already preloaded.
   The native
-  `pg_catalog.lo_*` functions are not affected while lolor is not installed
+  `pg_catalog.lo_*` functions are not affected while LOLOR is not installed
   or is disabled.
 - A missing or broken library now fails at server start instead of at the
   first `lo_open()` call.
@@ -109,7 +109,7 @@ Review the following changes in behavior before you upgrade:
   from `PUBLIC`. Grant the privilege to each role that needs server-side
   file access.
 - The update script removes stale `pg_shdepend` rows for the current
-  database only. Until every database that has lolor is updated, `DROP
+  database only. Until every database that has LOLOR is updated, `DROP
   ROLE` keeps failing for a role that created large objects in a database
   that is not yet updated.
 - Until step 4 is complete in a database, a drop of the extension is
@@ -119,13 +119,13 @@ Review the following changes in behavior before you upgrade:
   require the loaded library and the installed extension to be the same
   version.
 - `CREATE EXTENSION lolor`, `lolor.enable()`, `lolor.disable()`, the
-  migration functions and a drop of an enabled lolor require that no other
+  migration functions and a drop of an enabled LOLOR require that no other
   client session is connected to the database. They also refuse to run
   from anything but a client session, so run them on each node directly
   and do not send them through DDL replication.
 - Spock 5 automatic DDL replication sends `CREATE EXTENSION lolor`, `ALTER
   EXTENSION lolor UPDATE` and `DROP EXTENSION lolor` to the other nodes,
-  where lolor refuses the create and the drop, and the update fails on a
+  where LOLOR refuses the create and the drop, and the update fails on a
   node that does not preload the 2.0.0 library. Turn off
   `spock.enable_ddl_replication` in the session that runs these
   statements. Spock 6 keeps these statements on the node where they are
@@ -142,7 +142,7 @@ Review the following changes in behavior before you upgrade:
 - `pg_upgrade` requires `lolor` in `shared_preload_libraries` on both the
   old cluster and the new cluster.
 - The update script raises a notice when streaming replicas are attached,
-  as a reminder that each replica needs lolor installed.
+  as a reminder that each replica needs LOLOR installed.
 
 A database that ran `DROP EXTENSION lolor` on an earlier version keeps its
 stale `pg_shdepend` rows, and no update script runs there. As a superuser in
@@ -166,29 +166,28 @@ DELETE FROM pg_shdepend
 
 ### Adding a Node
 
-The procedure for adding a node to a cluster that uses lolor is described
-in [Adding a node to a cluster that uses
-lolor](install_configure.md#adding-a-node-to-a-cluster-that-uses-lolor).
+The procedure for adding a node to a cluster that uses LOLOR is described
+in [Adding a Node to a Cluster That Uses LOLOR](adding_a_node.md).
 The following points summarize what changes with 2.0.0:
 
 - Upgrade every existing node to 2.0.0 before you add a node. The checks
   that come before the join use `lolor.digest()` and the
   `lolor.pg_largeobject_description` table, which 1.2.3 does not have.
-- On the new node, add lolor to `shared_preload_libraries` and set its own
+- On the new node, add LOLOR to `shared_preload_libraries` and set its own
   `lolor.node` value before the join, on every Spock version.
 - The Z0DAN `add_node` procedure of Spock 5.0 refuses a new node that has
-  lolor installed, and stops with `Exiting add_node: Database <name> has
+  LOLOR installed, and stops with `Exiting add_node: Database <name> has
   the lolor extension installed or remaining lolor user data`. With Spock
   5.0, do not create the extension on the new node. Instead, turn on
   `lolor.allow_other_sessions` there with `ALTER SYSTEM` for the length of
   the join, so that the structure synchronization can create the extension,
   and reset the setting afterwards.
-- A Spock release whose `add_node` accepts a new node with lolor installed
+- A Spock release whose `add_node` accepts a new node with LOLOR installed
   instead stops with an error that ends `Please run CREATE EXTENSION lolor
   on the new node first` when the new node lacks it. On such a release,
   create the extension on the new node before the join and leave
   `lolor.allow_other_sessions` off. The structure synchronization cannot
-  create the extension there, because lolor refuses `CREATE EXTENSION`
+  create the extension there, because LOLOR refuses `CREATE EXTENSION`
   while the session that adds the node is connected.
 - Both refusals happen before `add_node` changes any node. If you are not
   sure which kind of Spock release the cluster runs, run `add_node` and
@@ -203,11 +202,11 @@ Migration is new in this release and is a manual, superuser-only step in
 both directions. The following changes describe the migration functions:
 
 - `lolor.migrate_from_native(peer_oids oid[] DEFAULT NULL)` moves native
-  large objects into lolor storage. Run the function after `CREATE
+  large objects into LOLOR storage. Run the function after `CREATE
   EXTENSION lolor`. The function returns the number of objects moved, or
   -1 with a warning when logical replication slots block the migration.
 - `lolor.migrate_to_native()` moves the objects back to native storage,
-  whether or not lolor is enabled. Run the function before you drop the
+  whether or not LOLOR is enabled. Run the function before you drop the
   extension. A blocked migration in this direction raises an error.
 - Both directions preserve OIDs, owners, ACLs, comments and the exact page
   layout, so sparse objects stay sparse. The implementation is a direct
@@ -218,35 +217,35 @@ both directions. The following changes describe the migration functions:
   objects again.
 - An ACL with every privilege revoked reads back from text, for example
   after a dump and restore, as an array with no dimensions, which the
-  PostgreSQL ACL code rejects. lolor treats it as an empty ACL, and a move
+  PostgreSQL ACL code rejects. LOLOR treats it as an empty ACL, and a move
   back to native storage stores it in the form PostgreSQL expects.
 - The new table `lolor.pg_largeobject_description` holds the comment of
-  each object while the object is in lolor storage. `lo_unlink()` removes
+  each object while the object is in LOLOR storage. `lo_unlink()` removes
   the parked comment together with the object.
 - Add `lolor.pg_largeobject_description` to the replication set that
-  already holds the other two lolor tables, on every node, after the
+  already holds the other two LOLOR tables, on every node, after the
   update. Without the table in the set, a `lo_unlink()` leaves the comment
   behind on the other nodes.
 - Native objects are removed with the same bookkeeping as `DROP`
   (dependencies, comments and labels) but without the per-object locks. A
   database with more large objects than the lock table can hold migrates
   without a change to `max_locks_per_transaction`.
-- `migrate_from_native()` does not check whether lolor is enabled. On a
-  disabled lolor the objects still move into lolor storage and are not
+- `migrate_from_native()` does not check whether LOLOR is enabled. On a
+  disabled LOLOR the objects still move into LOLOR storage and are not
   reachable through the native functions until `lolor.enable()` runs.
 - Both functions verify the storage layouts against the running server
   before any row is copied.
 - `migrate_from_native()` refuses when a large object carries a security
-  label, because lolor storage cannot represent labels.
+  label, because LOLOR storage cannot represent labels.
 - Both functions refuse when an OID already exists in the destination
   storage, and the error names the first ten conflicting OIDs.
 - `migrate_to_native()` refuses with a clear error while any object refers
   to a dropped role, instead of failing part-way with "role N was
   concurrently dropped". Repair those objects with
   `lolor.fix_orphans(new_owner)`, naming an existing role to take them over,
-  or remove them with `lo_unlink()`, and retry. While lolor is disabled,
-  `lo_unlink()` is the native function and cannot remove an object in lolor
-  storage; use `fix_orphans()`, or enable lolor and reconnect first.
+  or remove them with `lo_unlink()`, and retry. While LOLOR is disabled,
+  `lo_unlink()` is the native function and cannot remove an object in LOLOR
+  storage; use `fix_orphans()`, or enable LOLOR and reconnect first.
 - Both functions hold `ShareRowExclusiveLock` on both stores until commit,
   so a concurrent `lo_write()` cannot be lost. Opposing migrations take
   the locks in a fixed order and cannot deadlock.
@@ -274,13 +273,13 @@ migration interacts with replication:
   node that holds native large objects, and connect to that node directly.
   The functions refuse to run inside an apply worker.
 - An object that is migrated on one node is not copied to the other nodes.
-  In a cluster that already has several nodes, the lolor tables must be
+  In a cluster that already has several nodes, the LOLOR tables must be
   brought into agreement after the migration; the documentation describes
   the procedure for each starting point.
 - Native OIDs are not node-encoded. Pass the OIDs of the other nodes (from
   the new function `lolor.native_lo_oids()`) as `peer_oids` to turn a
   cross-node collision into a refusal.
-- The new function `lolor.digest()` reports each object in lolor storage
+- The new function `lolor.digest()` reports each object in LOLOR storage
   with its owner, ACL, comment, page and byte counts, and a hash of its pages
   that includes each page number. Compare the output across nodes after a
   migration.
@@ -292,8 +291,8 @@ to the event trigger. The following changes apply to `DROP EXTENSION`,
 `DROP SCHEMA lolor CASCADE`, `DROP OWNED BY` and any other path that reaches
 the extension:
 
-- The drop is refused while any object remains in lolor storage; run
-  `lolor.migrate_to_native()` first. Earlier versions dropped the lolor
+- The drop is refused while any object remains in LOLOR storage; run
+  `lolor.migrate_to_native()` first. Earlier versions dropped the LOLOR
   tables and silently discarded every object in them.
 - The drop is also refused while `lolor.pg_largeobject` or
   `lolor.pg_largeobject_description` holds rows that belong to no object,
@@ -302,14 +301,14 @@ the extension:
 - The event trigger restores the native `pg_catalog.lo_*` function names
   and does not move data. The trigger now also fires for `DROP SCHEMA` and
   `DROP OWNED`.
-- The hook refuses the drop if lolor is still enabled when the extension is
+- The hook refuses the drop if LOLOR is still enabled when the extension is
   deleted, for example because event triggers are turned off. The check
   reads the catalog at the moment of deletion in the backend that performs
   the drop.
-- The drop of an enabled lolor renames the native functions back, and
+- The drop of an enabled LOLOR renames the native functions back, and
   therefore has the same requirements as `lolor.disable()`: no other
   client session connected to the database, and a client session.
-- The drop is refused while the lolor tables are in a Spock replication
+- The drop is refused while the LOLOR tables are in a Spock replication
   set, a publication (including one created `FOR ALL TABLES` or `FOR
   TABLES IN SCHEMA lolor`) or a subscription on the node, or were
   synchronized to the node through a Spock subscription. The error names
@@ -317,8 +316,8 @@ the extension:
   this check when the tables are deleted, so the check holds with event
   triggers disabled.
 - The new superuser setting `lolor.allow_unsafe_drop` skips every check and
-  discards the contents of lolor storage. The native function names are
-  still put back, so native large objects work afterward and lolor can be
+  discards the contents of LOLOR storage. The native function names are
+  still put back, so native large objects work afterward and LOLOR can be
   installed again; sessions that were already connected must reconnect
   before they use large objects. The `lo_on_drop_extension` event trigger
   does that rename: if the trigger is disabled, nothing is renamed, the
@@ -340,20 +339,20 @@ This release contains the following security changes:
 - `lo_import()` and `lo_export()` were executable by any database user in
   versions 1.0 through 1.2.3. These functions read and write files on the
   server as the account that runs Postgres, so core Postgres revokes
-  `EXECUTE` on them from `PUBLIC`. lolor replaces the functions by renaming
+  `EXECUTE` on them from `PUBLIC`. LOLOR replaces the functions by renaming
   the originals to `*_orig`; the restriction stayed on the renamed
   original, and each replacement received the default `EXECUTE TO PUBLIC`.
   Any user could read an arbitrary server file with `lo_import()` or
   overwrite one with `lo_export()`. A new installation now restricts the
   replacements, and the update revokes the privilege on an existing
-  installation whether lolor is enabled or disabled.
-- The extension is no longer marked `trusted`. An installation of lolor
+  installation whether LOLOR is enabled or disabled.
+- The extension is no longer marked `trusted`. An installation of LOLOR
   renames functions in `pg_catalog` for the whole database, which a
   non-superuser should not be able to do.
 - `lolor.enable()`, `lolor.disable()` and `lolor.is_enabled()` now probe
   exact function signatures in `pg_catalog`. The functions previously
   matched on `proname` across every schema, so any user with `CREATE` on
-  any schema could define a function named `lolor_lo_open` and leave lolor
+  any schema could define a function named `lolor_lo_open` and leave LOLOR
   in a permanent "inconsistent state" that also blocked `DROP EXTENSION`.
 - Source changes address Codacy and Flawfinder warnings, and updates to
   test dependencies address Dependabot alerts.
@@ -363,12 +362,12 @@ This release contains the following security changes:
 This release fixes the following defects:
 
 - `DROP ROLE` failed with "unrecognized object class" for any role that had
-  created a large object. lolor recorded a `pg_shdepend` row whose
+  created a large object. LOLOR recorded a `pg_shdepend` row whose
   `classId` was the OID of `lolor.pg_largeobject`, an ordinary table and
-  not a catalog, and never removed the row. lolor no longer records these
-  rows or invokes object access hooks for objects in lolor storage, and
+  not a catalog, and never removed the row. LOLOR no longer records these
+  rows or invokes object access hooks for objects in LOLOR storage, and
   the update removes the rows that are already present.
-- lolor closed large object descriptors after the commit record was
+- LOLOR closed large object descriptors after the commit record was
   written, where any error becomes a PANIC. The cleanup now runs on the
   pre-commit and pre-prepare events, as core Postgres does.
 - The `lolor.node` setting accepted 16, which does not fit in the four bits
@@ -382,7 +381,7 @@ This release also contains the following changes:
 
 - New functions `lolor.check_orphans()` and `lolor.fix_orphans(new_owner
   regrole)` find and repair objects whose owner, grantee or grantor has been
-  dropped. Objects in lolor storage cannot participate in `pg_shdepend`, so
+  dropped. Objects in LOLOR storage cannot participate in `pg_shdepend`, so
   `DROP ROLE` does not notice them. `check_orphans()` lists each object and the
   dangling reference. `fix_orphans()` reassigns objects of dropped owners,
   replaces the old owner in the ACL as `REASSIGN OWNED` does so that grants
@@ -404,7 +403,7 @@ This release also contains the following changes:
 - `CREATE EXTENSION lolor` has the same requirements as `lolor.enable()`,
   since the install script renames the native functions the same way. That
   includes `CREATE EXTENSION ... CASCADE` for an extension that requires
-  lolor.
+  LOLOR.
 - Single-user mode is exempt from the session check.
 - The new superuser setting `lolor.allow_other_sessions` lets
   `CREATE EXTENSION lolor`, `lolor.enable()`, `lolor.disable()`, the
@@ -417,7 +416,7 @@ This release also contains the following changes:
   The calls and the switch also take a lock against each other, so the
   switch waits for transactions that are using large objects.
 - The switch, meaning `CREATE EXTENSION lolor`, `lolor.enable()`,
-  `lolor.disable()`, the migrations and the drop of an enabled lolor,
+  `lolor.disable()`, the migrations and the drop of an enabled LOLOR,
   refuses if a prepared transaction that used large objects is pending when
   it starts. A transaction prepared while the switch is already waiting
   makes it wait until `COMMIT PREPARED` or `ROLLBACK PREPARED`, or until
@@ -431,22 +430,22 @@ This release also contains the following changes:
   `lo_tell`, `lo_truncate`, the 64-bit interface, sparse objects, comment
   round trips, `pg_shdepend` restoration, permission enforcement, the
   orphan helpers and name squatting. The regression suite runs on a
-  temporary instance that preloads lolor.
+  temporary instance that preloads LOLOR.
 - A new installation runs one install script, `lolor--2.0.0.sql`, and no
   longer replays every update since 1.0. The update scripts from 1.0
   through 1.2.3 remain for existing installations, and the regression
   suite checks that both ways produce the same catalog contents.
-- A new build workflow compiles lolor with warnings treated as errors.
+- A new build workflow compiles LOLOR with warnings treated as errors.
 
-## lolor 1.2.3
+## LOLOR 1.2.3
 
 * Add support for PostgreSQL 19
 * Add in-repo release workflow and RPM/DEB packaging
 * Improve CI: build the test cluster from source, add PostgreSQL 19 to the test matrix, and bound test run time
 
-## lolor 1.2.2
+## LOLOR 1.2.2
 
-* Fix lolor upgrades
+* Fix LOLOR upgrades
 * Fix issues with pg_upgrade. Note that this fixes upgrades with pg_upgrade going forward. `ALTER EXTENSION UPDATE` for upgrading the extension itself works, so if wanting to run pg_upgrade, first update your extension  to 1.2.2, then run pg_upgrade
 * Address CVEs CVE-2022-26520, GHSA-673j-qm5f-xpv8
 * PATH updated to match native Postgres packaging layout

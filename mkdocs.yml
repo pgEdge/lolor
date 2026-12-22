@@ -49,8 +49,10 @@ copyright: Copyright &copy; 2023 - 2026 pgEdge, Inc
 repo_url: https://github.com/pgEdge/lolor
 
 nav:
-  - lolor Overview: index.md
-  - Building and Installing lolor: install_configure.md
-  - Using lolor: using_lolor.md
-  - Using pg_upgrade with lolor: pg_upgrade_with_lolor.md
-  - lolor Release Notes: lolor_release_notes.md
+  - LOLOR Overview: index.md
+  - Building and Installing LOLOR: install_configure.md
+  - Adding a Node to a Cluster That Uses LOLOR: adding_a_node.md
+  - Migrating Large Objects: migrating.md
+  - Using LOLOR: using_lolor.md
+  - Using pg_upgrade with LOLOR: pg_upgrade_with_lolor.md
+  - LOLOR Release Notes: lolor_release_notes.md

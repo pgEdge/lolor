@@ -1,6 +1,6 @@
-# Using lolor
+# Using LOLOR
 
-The following command examples demonstrate using lolor:
+The following command examples demonstrate using LOLOR:
 
 ```
 -- Create a large object with no data and return the oid:
