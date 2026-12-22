@@ -12,8 +12,15 @@ If your database already contains native Postgres large objects, call
 original OIDs, owners, ACLs, and data, so existing application references remain
 valid.
 
+With Spock 5, turn off automatic DDL replication for `CREATE EXTENSION`;
+otherwise Spock sends the statement to the other nodes, where LOLOR refuses
+it in the apply worker:
+
 ```sql
+BEGIN;
+SET LOCAL spock.enable_ddl_replication = off;  -- Spock 5 only
 CREATE EXTENSION lolor;
+COMMIT;
 SELECT lolor.migrate_from_native();
 ```
 
@@ -24,12 +31,19 @@ maintenance window.
 
 ## LOLOR to Native (Before DROP EXTENSION)
 
-Move the large objects back to native Postgres storage, then drop the
-extension:
+In a replicated cluster, first take the LOLOR tables out of replication as
+described in [Dropping the Extension](index.md#dropping-the-extension); the
+drop is refused while they are still part of replication. Then move the
+large objects back to native Postgres storage and drop the extension. With
+Spock 5, turn off automatic DDL replication for the drop; otherwise Spock
+sends it to the other nodes, where LOLOR refuses it in the apply worker:
 
 ```sql
 SELECT lolor.migrate_to_native();
+BEGIN;
+SET LOCAL spock.enable_ddl_replication = off;  -- Spock 5 only
 DROP EXTENSION lolor;
+COMMIT;
 ```
 
 Both paths preserve OIDs, owners, ACLs, comments and data, and copy pages
@@ -159,7 +173,13 @@ the LOLOR tables, because they are in the replication set.
 In a cluster that already has several nodes, use the following procedure:
 
 1. Stop large object activity on every node, and keep it stopped until the
-    last step succeeds. Then let replication catch up on each node:
+    last step succeeds. The migration functions refuse while any other
+    client session is connected to the database, so also disconnect idle
+    client sessions. Where a connection that never uses large objects is
+    always present, such as an HA manager's, a superuser can set
+    `lolor.allow_other_sessions = on` for the session that runs the
+    migration; see [Limitations](index.md#limitations). Then let
+    replication catch up on each node:
 
     ```sql
     SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_insert_lsn());
@@ -272,7 +292,20 @@ In a cluster that already has several nodes, use the following procedure:
     nodes, stop and resolve it by hand.
 
 8. Run `lolor.digest()` on every node and compare the output; it must match
-    on every node. Then let the applications use large objects again.
+    on every node. Matching output shows that the nodes agree now, not that
+    later changes will replicate. Before the applications resume, run the
+    following on every node. Each of the three LOLOR tables must show
+    `default` in the `set_name` column, and every subscription must show
+    the status `replicating`:
+
+    ```sql
+    SELECT relname, set_name FROM spock.tables WHERE nspname = 'lolor';
+    SELECT subscription_name, status FROM spock.sub_show_status();
+    ```
+
+    If a table shows no set, add it as shown in
+    [Configuring LOLOR](install_configure.md#configuring-lolor). Then let the
+    applications use large objects again.
 
 `lolor.digest()` reports each object's owner, ACL and comment, and a hash of
 its pages that includes each page number. Matching output means the LOLOR

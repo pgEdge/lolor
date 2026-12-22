@@ -89,8 +89,3 @@ SELECT spock.repset_add_table('default', 'lolor.pg_largeobject');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_metadata');
 SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_description');
 ```
-
-## Adding a Node to a Cluster That Uses LOLOR
-
-To add a node to a cluster that already uses LOLOR, see
-[Adding a Node to a Cluster That Uses LOLOR](adding_a_node.md).
