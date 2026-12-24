@@ -1,338 +1,118 @@
-# lolor - Managing Large Objects for Logical Replication
+# LOLOR - Managing Large Objects for Logical Replication
 
-[lolor](https://github.com/pgEdge/lolor) is an extension that makes Postgres-style large objects compatible with logical Replication.
+[LOLOR](https://github.com/pgEdge/lolor) is an extension that makes Postgres-style large objects compatible with logical Replication.
 
-Postgres supports large objects as related chunks as described in the [pg_largeobject](https://www.postgresql.org/docs/current/catalog-pg-largeobject.html) table. Large objects provide stream-style access to user data stored in a special large-object structure in the catalog. Large objects stored in catalog tables require special handling during replication; the lolor extension allows for the storage of large objects in non-catalog tables, aiding in replication of large objects.
+Postgres supports large objects as related chunks as described in the [pg_largeobject](https://www.postgresql.org/docs/current/catalog-pg-largeobject.html) table. Large objects provide stream-style access to user data stored in a special large-object structure in the catalog. Large objects stored in catalog tables require special handling during replication; the LOLOR extension allows for the storage of large objects in non-catalog tables, aiding in replication of large objects.
 
-lolor creates and manages large object related tables in the `lolor` schema:
+LOLOR creates and manages large object related tables in the `lolor` schema:
 
 ```
 lolor.pg_largeobject
 lolor.pg_largeobject_metadata
 ```
 
-Postgres large objects allow you to store large files within the database. Each large object is recognised by an OID that is assigned at the time of its creation. lolor stores objects in smaller segments within a separate system table and generates associated OIDs for large objects that are distinct from those of native large objects.
+Postgres large objects allow you to store large files within the database. Each large object is recognised by an OID that is assigned at the time of its creation. LOLOR stores objects in smaller segments within a separate system table and generates associated OIDs for large objects that are distinct from those of native large objects.
 
 Use of the `lolor` extension requires Postgres 16 or newer.
 
 
-## Migrating large objects
+## Security Considerations
 
-Migration is a manual step in both directions: you decide when to move
-existing large objects into lolor storage, and you move them back before
-dropping the extension.  Dropping the extension never moves data: it is
-refused while any object remains in lolor storage.
+Review the following security considerations before you use LOLOR:
 
-### Native to lolor (manual)
-
-If your database already contains native Postgres large objects, call
-`migrate_from_native()` after enabling the extension.  The migration preserves
-original OIDs, owners, ACLs, and data, so existing application references remain
-valid.
-
-```sql
-CREATE EXTENSION lolor;
-SELECT lolor.migrate_from_native();
-```
-
-The function returns the number of large objects migrated.  It is safe to call
-when there are no native large objects.  This step is intentionally not
-automatic: it requires superuser privileges and should be performed during a
-maintenance window.
-
-### Lolor to native (before DROP EXTENSION)
-
-Move the large objects back to native Postgres storage, then drop the
-extension:
-
-```sql
-SELECT lolor.migrate_to_native();
-DROP EXTENSION lolor;
-```
-
-Both paths preserve OIDs, owners, ACLs, comments and data, and copy pages
-verbatim so sparse large objects stay sparse.
-
-`migrate_to_native()` does not require lolor to be enabled; it operates on the
-catalogs directly.
-
-`migrate_from_native()` does not check whether lolor is enabled. If lolor is
-disabled, the objects still move into lolor storage, and the native
-`pg_catalog.lo_*` functions then report that they do not exist. No data is
-lost; the objects are reachable again after `lolor.enable()`. Enable lolor
-before migrating so that applications never see that state.
-
-A helper supports verifying a migration across nodes:
-
-```sql
-SELECT * FROM lolor.digest();         -- per-object checksum, compare across nodes
-```
-
-The drop is refused while any object remains in lolor storage, on every path
-that reaches the extension (`DROP EXTENSION`, `DROP SCHEMA lolor CASCADE`,
-`DROP OWNED BY`). It is also refused while `lolor.pg_largeobject` or
-`lolor.pg_largeobject_description` still holds rows that belong to no object,
-as happens after `lolor.pg_largeobject_metadata` is emptied by hand; delete
-those rows first. The drop itself moves no data; an event trigger puts the
-native `pg_catalog.lo_*` names back first, so a normal drop of an enabled lolor
-works. An object access hook makes the same checks when the extension is
-deleted, and also refuses if lolor is still enabled at that point, for example
-because event triggers are turned off. To discard whatever
-is in lolor storage instead, a superuser can set `lolor.allow_unsafe_drop = on`
-for the session that runs the drop. It skips every check, but the drop still
-puts the native function names back, and stops with the error if a rename
-fails, so that it can be tried again. Other sessions may be connected during
-such a drop; they must reconnect before they use large objects again. If the
-`lo_on_drop_extension` event trigger is disabled, nothing is renamed and the
-drop warns that the names are still parked.
-
-If the rename keeps failing, something else holds a name the drop needs,
-for example a `pg_catalog.lolor_<name>` function that is not lolor's own.
-Either remove or rename whatever holds the name and run the drop again, or,
-with `lolor.allow_unsafe_drop` still on for the session, disable the
-`lo_on_drop_extension` event trigger, drop, and rename the
-`pg_catalog.lo*_orig` functions back by hand, `loread_orig` and
-`lowrite_orig` included; the drop warns in that case. Without the setting
-the drop is refused while lolor is enabled.
-
-While lolor is enabled, a normal drop renames the native functions back, so
-it has the same requirements as `lolor.disable()`: no other session connected
-to the database, and a client session. A disabled lolor renames nothing, and
-the drop has no such requirement.
-
-`lolor.enable()` and `lolor.disable()` refuse while
-any other session is connected to the database, and refuse to run from
-anything but a client session. Reconnect client sessions after `enable()` or
-`disable()`: libpq caches the large object function OIDs per connection.
-If a connection that does not use large objects is always present, such as
-an HA manager's, a superuser can set `lolor.allow_other_sessions = on` for
-the session that runs them; see [Limitations](#limitations).
-
-Two helpers find and repair objects whose roles have been dropped:
-
-```sql
-SELECT * FROM lolor.check_orphans();  -- objects referring to a dropped role
-SELECT lolor.fix_orphans('some_role');  -- reassign them and drop dead ACL entries
-```
-
-When the spock extension is installed, both migration functions run under
-`spock.repair_mode()`, so the row-shuffling migration DML is **not** replicated
-to other nodes.  This is essential for `migrate_to_native()`: its deletes from
-the lolor tables would otherwise replicate while the native re-creation stayed
-local, destroying large objects on the other nodes.
-
-Even with spock, migration is refused if a non-spock logical replication slot
-(e.g. `pgoutput`, `wal2json`) exists, since repair mode only suppresses spock's
-own output plugin and those consumers would still decode the migration DML:
-`migrate_to_native()` raises an `ERROR`, while `migrate_from_native()` warns and
-returns -1 without doing anything.  Drop the offending slots before migrating.
-
-Without spock, the migration DML cannot be excluded from logical decoding, so
-both functions refuse to migrate while logical replication slots exist in the
-database: `migrate_from_native()` raises a `WARNING` and returns -1 without
-doing anything (0 is reserved for "nothing to migrate"), while
-`migrate_to_native()` raises an `ERROR`.  Drop all logical replication slots before
-migrating; merely disabling a subscription is not sufficient, since its slot
-retains the changes and delivers them when replication resumes.
-
-A logical replication slot created while a migration runs waits for the
-migration to commit and does not decode it. Two cases are not covered:
-
-- On PostgreSQL 16.0 to 16.3, a new slot can skip that wait by starting from
-  a snapshot that another slot saved. On those versions both functions refuse
-  while a logical replication slot exists in any database of the cluster.
-  Update to 16.4 or later.
-- A slot copied with `pg_copy_logical_replication_slot()` from a slot in
-  another database starts where the original was and does decode the
-  migration. Do not copy slots into a database while it migrates.
-
-### Migrating in a cluster that already has several nodes
-
-Native large objects are never replicated, so before migration each node holds
-only the objects that were created on that node. Migration moves those objects
-into that node's lolor tables and does not replicate the rows. An object that
-existed on one node is therefore still on only that node afterwards. lolor
-replicates changes made from then on, so a later write to that object, or an
-unlink of it, reaches the other nodes as a change to rows they do not have.
-
-Before migrating, count the objects on every node, both those still in native
-storage and any already in lolor storage, to see which nodes hold any:
-
-```sql
-SELECT (SELECT count(*) FROM lolor.native_lo_oids()) AS native,
-       (SELECT count(*) FROM lolor.pg_largeobject_metadata) AS lolor;
-```
-
-How to proceed depends on where the native objects are:
-
-- If the database has a single node, install lolor and migrate first, and add
-  the other nodes afterwards. The initial synchronization of a new node copies
-  the lolor tables, because they are in the replication set.
-- If every node holds the same native objects, for example because the nodes
-  were restored from one backup, migrate on each node. The lolor tables then
-  match without any copying.
-- If one node holds every object, in either storage, migrate on each node
-  that holds native objects, then resynchronize the lolor tables on each other node from that
-  node. The resynchronization replaces the other node's copy of each table:
-
-    ```sql
-    SELECT spock.sub_resync_table('mysub', 'lolor.pg_largeobject_metadata');
-    SELECT spock.sub_resync_table('mysub', 'lolor.pg_largeobject');
-    SELECT spock.sub_resync_table('mysub', 'lolor.pg_largeobject_description');
-    ```
-
-    These calls return before the copy finishes, and each table is empty
-    until its copy completes. Wait for the copies before you compare the
-    nodes:
-
-    ```sql
-    SELECT spock.sub_wait_for_sync('mysub');
-    ```
-
-- If different nodes hold different objects, no node has the complete set and
-  a resynchronization would discard objects. Migrated objects keep their OIDs,
-  and a repair cannot keep two different objects under one OID, so check for
-  shared OIDs first. On every node, collect the OIDs in both storages:
-
-    ```sql
-    SELECT oid FROM lolor.native_lo_oids()
-    UNION
-    SELECT oid FROM lolor.pg_largeobject_metadata;
-    ```
-
-  On each node, pass the other nodes' OIDs to the migration, as in
-  `SELECT lolor.migrate_from_native(peer_oids => ARRAY[...])`. The migration
-  refuses if any of those OIDs is also a native object on this node. Then copy
-  the rows that only one node has to the others, in all three lolor tables,
-  without deleting or overwriting any row. With ACE, run `table-diff` and then
-  `table-repair --bidirectional` on each table; a repair from one source of
-  truth would delete the objects that only the other nodes hold. If the diff
-  shows a row that differs between nodes, stop and resolve it by hand.
-
-In every case, stop large object activity until the nodes agree. Check the
-result of each migration call: it returns the number of objects it moved, and
--1 when it refused to run because of a logical replication slot, in which case
-nothing moved. Finish by comparing `lolor.digest()` across the nodes. It
-reports each object's owner, ACL and comment, and a hash of its pages that
-includes each page number, so matching output means the lolor tables hold the
-same objects.
-
-## Dropping the extension
-
-In a replicated cluster the lolor tables are published, subscribed, or both,
-and the drop is refused while any of that is still true: the drop itself
-would succeed, but the other side would keep sending or expecting rows for
-tables this node no longer has. Disabling a subscription is not enough:
-the check looks at which replication sets, publications and subscriptions
-include the tables, not at whether replication is running. Take the tables
-out of replication instead. With spock this leaves replication of every
-other table in place. With native logical replication, step 4 drops the
-subscriptions that point at the node, which stops replication of their
-other tables too until they are created again.
-
-Plan a maintenance window. Both the migration and the drop refuse to run
-while any other client session is connected to the database, so the
-applications have to be stopped anyway. Then work in this order:
-
-1. Disconnect every application from the database on every node, and let
-   replication catch up. From here until every node has finished, make no
-   large object changes on any node, from an administrator's session
-   either: once the tables leave replication, a change made on one node no
-   longer reaches the others, and the nodes would migrate different data.
-   Then confirm the nodes agree:
-
-   ```sql
-   SELECT * FROM lolor.digest();   -- run on every node; the output must match
-   ```
-
-2. Stop publishing the tables. With Spock, remove them from the replication
-   set on every provider node that publishes them:
-
-   ```sql
-   SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject');
-   SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject_metadata');
-   SELECT spock.repset_remove_table('default', 'lolor.pg_largeobject_description');
-   ```
-
-   With native logical replication, drop them from the publication instead:
-
-   ```sql
-   ALTER PUBLICATION mypub DROP TABLE lolor.pg_largeobject, lolor.pg_largeobject_metadata,
-       lolor.pg_largeobject_description;
-   ```
-
-   A publication created `FOR TABLES IN SCHEMA lolor` drops them with
-   `ALTER PUBLICATION mypub DROP TABLES IN SCHEMA lolor`. A `FOR ALL
-   TABLES` publication publishes them for as long as it exists: drop it,
-   or recreate it with an explicit table list.
-
-3. Stop subscribing to them. A node that synchronized the tables when its
-   spock subscription was created still counts them as replicated; refresh
-   the subscription on that node so it forgets tables that are no longer in
-   the provider's replication sets:
-
-   ```sql
-   SELECT spock.sub_alter_sync('mysub');
-   ```
-
-   A native subscription is refreshed with:
-
-   ```sql
-   ALTER SUBSCRIPTION mysub REFRESH PUBLICATION;
-   ```
-
-   From here no node publishes the tables and no subscription expects
-   changes for them, so the order in which the nodes finish the last step
-   does not matter.
-
-4. On each node, connecting to it directly as the only client session,
-   migrate the data out and drop the extension. With spock the migration
-   runs in repair mode and is not replicated:
-
-   ```sql
-   SELECT lolor.migrate_to_native();
-   DROP EXTENSION lolor;
-   ```
-
-   The migration refuses while a logical replication slot of any plugin
-   other than spock's exists in the database, and a native subscription
-   keeps its slot on the publisher even when refreshed or disabled. Drop
-   the native subscriptions that point at the node, which removes their
-   slots, before migrating there. Keep the applications disconnected until
-   every node has finished and the subscriptions are created again, and
-   create them `WITH (copy_data = false)`: the subscriber already holds the
-   data, so the default copy would fail on a duplicate key or add the rows
-   a second time. A change made to a published table while its
-   subscription was gone does not reach the subscriber; bring that table
-   back in line by hand before replication resumes.
-
-   Where a connection that never uses large objects is always present,
-   such as an HA manager's, a superuser can set
-   `lolor.allow_other_sessions = on` in the session that runs these
-   statements; see [Limitations](#limitations).
-
-Without replication there is a single node: disconnect the applications,
-then run `lolor.migrate_to_native()` and `DROP EXTENSION lolor` as the only
-client session.
-
-## Security
-
-`lo_import()` and `lo_export()` read and write files on the server host. As in
-core Postgres, `EXECUTE` on them is revoked from `PUBLIC`; grant it
-deliberately if a non-superuser needs server-side file access.
-
-Versions 1.0 through 1.2.3 left these two functions executable by every
-database user. Upgrading to 2.0.0 revokes the privilege; see the
-[release notes](lolor_release_notes.md).
+- `lo_import()` and `lo_export()` read and write files on the server host. As
+  in core Postgres, `EXECUTE` on these functions is revoked from `PUBLIC`;
+  grant it deliberately if a non-superuser needs server-side file access.
+  LOLOR versions 1.0 through 1.2.3 left these two functions executable by
+  every database user. Upgrading to LOLOR version 2.0.0 revokes the
+  privilege; see the [LOLOR Release Notes](lolor_release_notes.md).
+- In LOLOR versions earlier than 2.0.0, `DROP EXTENSION lolor` silently
+  discards every object in LOLOR storage. LOLOR version 2.0.0 refuses to drop
+  the extension while any object remains in LOLOR storage, unless a superuser
+  sets
+  [`lolor.allow_unsafe_drop`](install_configure/configuration_parameters.md#lolorallow_unsafe_drop).
+  To protect your large objects, [upgrade to version 2.0.0](upgrading.md). For
+  the conditions that block a drop, see
+  [Dropping the Extension](drop_extension.md).
 
 ## Limitations
 
-- Native Postgres large object functionality cannot be used while you are using the lolor extension.
-- lolor does not support the following statements against objects held in lolor storage: `ALTER LARGE OBJECT`, `GRANT ON LARGE OBJECT`, `COMMENT ON LARGE OBJECT`, and `REVOKE ON LARGE OBJECT`. Owners, ACLs and comments set while an object was in native storage are preserved across migration in both directions.
-- `lolor.enable()`, `lolor.disable()`, the migration functions, `CREATE EXTENSION lolor`, and dropping the extension while lolor is enabled, refuse while any other session is connected to the database, the same rule as `ALTER DATABASE ... RENAME`: a renamed function keeps its OID, so a session that already resolved the `lo_*` functions would otherwise keep calling the previous implementation, and the row movement cannot be made atomic for other backends either. The calling session must reconnect after `enable()` or `disable()`. They also refuse to run from anything but a client session, so replicated DDL cannot drive them from an apply worker. Only client sessions count: background workers such as replication apply workers do not call the `lo_*` functions by name. To count reliably, each of these operations takes an exclusive lock on the database first, so a new connection to it waits until the operation's transaction ends. In single-user mode they run without the session check. Where a connection that never uses large objects is always present, such as an HA manager's (Patroni keeps two), a superuser can set `lolor.allow_other_sessions = on` for the session that runs the operation. It skips only the count; the locks and the client-session requirement stay. Every call of a native or lolor large object function checks that the function is still the one in use, so a connected session that used large objects before the switch gets an error telling it to reconnect, rather than reading or writing the store that is no longer in use. The calls also take a lock that these operations take exclusively, so on the primary an operation waits for transactions that are using large objects, and calls made during it wait for it to finish. With the setting on, an idle transaction that used large objects makes the operation wait, and new large object calls queue behind it; set `lock_timeout` in the session that runs it to bound the wait. Without the setting, the operation refuses at once instead of waiting. It also refuses if, when it starts, a prepared transaction that used large objects is pending. A transaction that is prepared while the operation is already waiting keeps the lock, and the operation then waits until that transaction is committed or rolled back with `COMMIT PREPARED` or `ROLLBACK PREPARED`, or until `lock_timeout` ends the wait. A view, column default or `BEGIN ATOMIC` function body that calls a large object function keeps the function it was created with, and fails after a switch until it is re-created.
+- Native Postgres large object functionality cannot be used while you are using the LOLOR extension.
+- LOLOR does not support the following statements against objects held in LOLOR storage: `ALTER LARGE OBJECT`, `GRANT ON LARGE OBJECT`, `COMMENT ON LARGE OBJECT`, and `REVOKE ON LARGE OBJECT`. Owners, ACLs and comments set while an object was in native storage are preserved across migration in both directions.
+- The following operations switch the large object functions between native
+  and LOLOR storage: `lolor.enable()`, `lolor.disable()`,
+  `lolor.migrate_from_native()`, `lolor.migrate_to_native()`,
+  `CREATE EXTENSION lolor`, and `DROP EXTENSION lolor` while LOLOR is
+  enabled. These operations follow these rules:
+
+    - Each operation refuses while any other client session is connected to
+      the database, as `ALTER DATABASE ... RENAME` does. A renamed function
+      keeps its OID, so a connected session could keep calling the old
+      implementation; the row movement also can't be atomic for other
+      sessions.
+    - Only client sessions count; background workers, such as replication
+      apply workers, don't call the `lo_*` functions by name.
+    - Each operation first takes an exclusive lock on the database, so a new
+      connection waits until the operation's transaction ends.
+    - Each operation runs only from a client session, so replicated DDL
+      can't run it from an apply worker.
+    - In single-user mode, the operations skip the session check.
+    - After `enable()` or `disable()`, reconnect the session that ran it.
+
+- If a connection that never uses large objects must stay connected (such as
+  the two connections that Patroni, an HA manager, keeps open), a superuser
+  can set `lolor.allow_other_sessions = on` in the session that runs the
+  operation. The setting skips only the check for other sessions; the locks
+  and the client-session requirement still apply. With the setting on, the
+  operation waits for any idle transaction that used large objects, and new
+  large object calls wait until the operation finishes. Set `lock_timeout` in
+  the same session to limit the wait. With the setting off, the operation
+  refuses at once instead of waiting.
+- Every call to a native or LOLOR large object function checks that the
+  function is still the one in use. A session that used large objects before
+  a switch gets an error telling it to reconnect, instead of reading or
+  writing the store that is no longer in use. These calls also take a lock
+  that the operations take exclusively. On the primary, with
+  `lolor.allow_other_sessions` on, an operation waits for transactions that
+  are using large objects; with the setting off, the operation fails at once
+  while such a transaction is open. Calls made during the operation wait for
+  it to finish.
+- An operation refuses if, when it starts, a prepared transaction that used
+  large objects is pending. A transaction that is prepared while the
+  operation is already waiting keeps its lock; the operation then waits until
+  `COMMIT PREPARED` or `ROLLBACK PREPARED` ends that transaction, or until
+  `lock_timeout` ends the wait.
+- A view, column default, or `BEGIN ATOMIC` function body that calls a large
+  object function keeps the function it was created with. After a switch,
+  the object fails until you re-create it.
 - The loaded library and the installed extension must be the same version for `lolor.enable()`, `lolor.disable()`, the migration functions, `lolor.check_orphans()`, `lolor.fix_orphans()` and dropping the extension. After installing new library files, run `ALTER EXTENSION lolor UPDATE` in each database before using them; until then they refuse and name both versions.
-- Objects in lolor storage are rows in ordinary tables and so cannot participate in `pg_shdepend`. `DROP ROLE`, `DROP OWNED BY` and `REASSIGN OWNED BY` do not see them: a role that owns them or appears in their ACL can be dropped without a warning, and `REASSIGN OWNED` / `DROP OWNED` leave them untouched. Before dropping a role, run `REASSIGN OWNED BY` or `DROP OWNED BY` in each database that has lolor, then `DROP ROLE`. For the role that owns the extension use `REASSIGN OWNED BY`: `DROP OWNED BY` would remove the extension too, and is refused while any object remains in lolor storage. Afterwards run `lolor.check_orphans()` in each such database and repair anything it reports with `lolor.fix_orphans(new_owner)`; `lolor.migrate_to_native()` refuses while orphans exist.
-- Dropping lolor is refused while `lolor.pg_largeobject`, `lolor.pg_largeobject_metadata` or `lolor.pg_largeobject_description` is in a spock replication set, a publication or a subscription on this node, or was synchronized to this node through a spock subscription, whichever way the drop is spelled. The drop itself would succeed; what breaks is replication afterwards, since the other side keeps sending rows for a table this node no longer has. Remove the tables from the replication set, publication or subscription first, then migrate the objects out and drop. The refusal is enforced when the tables are deleted, not only by the event trigger, so disabling event triggers does not get around it. A spock subscriber knows the tables as replicated only from their initial synchronization; a table added to a replication set later is not seen by the check on that node. The step-by-step order is in [Dropping the extension](#dropping-the-extension).
+- Objects in LOLOR storage are rows in ordinary tables and so cannot
+  participate in `pg_shdepend`. `DROP ROLE`, `DROP OWNED BY` and
+  `REASSIGN OWNED BY` don't see them. There is no way to move LOLOR objects
+  off a role before you drop the role. `REASSIGN OWNED` and `DROP OWNED`
+  leave them untouched, and `ALTER LARGE OBJECT ... OWNER TO` fails with
+  `large object N does not exist`. `DROP ROLE` succeeds without a warning
+  for a role that owns LOLOR objects or appears in their ACL. Before
+  dropping a role, run `REASSIGN OWNED BY` or `DROP OWNED BY` in each
+  database for the role's other objects, then `DROP ROLE`. For the role
+  that owns the extension use `REASSIGN OWNED BY`; `DROP OWNED BY` would
+  remove the extension too, and is refused while any object remains in
+  LOLOR storage. After you drop the role, run `lolor.check_orphans()` and
+  then `lolor.fix_orphans(new_owner)` in each database that has LOLOR; see
+  [LOLOR Functions](using_lolor/functions.md#lolorcheck_orphans).
+  `lolor.migrate_to_native()` refuses while orphans exist.
+- Dropping LOLOR is refused while `lolor.pg_largeobject`, `lolor.pg_largeobject_metadata` or `lolor.pg_largeobject_description` is in a spock replication set, a publication or a subscription on this node, or was synchronized to this node through a spock subscription, whichever way the drop is spelled. The drop itself would succeed; what breaks is replication afterwards, since the other side keeps sending rows for a table this node no longer has. Remove the tables from the replication set, publication or subscription first, then migrate the objects out and drop. The refusal is enforced when the tables are deleted, not only by the event trigger, so disabling event triggers does not get around it. A spock subscriber knows the tables as replicated only from their initial synchronization; a table added to a replication set later is not seen by the check on that node. The step-by-step order is in [Dropping the extension](drop_extension.md).
 - Role OIDs come from a cluster-wide counter that wraps around, so a new role can receive a dropped role's OID and silently become the owner or grantee of that role's orphaned objects. This cannot be detected after the fact, which is another reason to run `lolor.check_orphans()` promptly after dropping roles.
-- Large object migration is node-local. Native large objects live in `pg_catalog.pg_largeobject`, which is never replicated, so each node holds an independent set and `migrate_from_native()` migrates only the local node's objects; with spock installed, the migration DML runs in repair mode and is not replicated. Run the migration on every node that holds native large objects, connecting to each node directly. It refuses to run inside an apply worker, so sending it through DDL replication fails on every subscriber. Migrated objects keep their original native OIDs, which are not node-encoded: if different nodes hold different objects under the same OID, the nodes' lolor contents will diverge and later replicated changes to those objects can conflict. Newly created large objects are collision-free, since new OIDs are node-encoded via `lolor.node` and checked against existing rows. To make that hazard an error rather than silent divergence, collect the other nodes' OIDs with `lolor.native_lo_oids()` and pass them in: `SELECT lolor.migrate_from_native(peer_oids => ARRAY[...])` refuses when any of them collide. Migration does not copy objects between nodes: an object that existed natively on only one node is, after migration, in only that node's lolor tables, and a later replicated change to it finds no row on the other nodes. After migrating every node, compare `lolor.digest()` across nodes to confirm they converged.
-- Install, update and remove lolor on each node separately. With Spock 5, automatic DDL replication (`spock.enable_ddl_replication`) sends `CREATE EXTENSION lolor`, `ALTER EXTENSION lolor UPDATE` and `DROP EXTENSION lolor` to the other nodes, where lolor refuses the create and the drop inside the apply worker; the other nodes record the failure in `spock.exception_log` while the node that ran the statement reports success. Turn the setting off in the session that runs these statements. Spock 6 keeps these statements on the node where they are issued.
+- Large object migration is node-local. Native large objects live in `pg_catalog.pg_largeobject`, which is never replicated, so each node holds an independent set and `migrate_from_native()` migrates only the local node's objects; with spock installed, the migration DML runs in repair mode and is not replicated. Run the migration on every node that holds native large objects, connecting to each node directly. It refuses to run inside an apply worker, so sending it through DDL replication fails on every subscriber. Migrated objects keep their original native OIDs, which are not node-encoded: if different nodes hold different objects under the same OID, the nodes' LOLOR contents will diverge and later replicated changes to those objects can conflict. Newly created large objects are collision-free when LOLOR assigns the OID, since those OIDs are node-encoded via `lolor.node` and checked against existing rows; an OID passed explicitly is used as given (see [Using LOLOR](using_lolor/index.md)). To make that hazard an error rather than silent divergence, collect the other nodes' OIDs with `lolor.native_lo_oids()` and pass them in: `SELECT lolor.migrate_from_native(peer_oids => ARRAY[...])` refuses when any of them collide. Migration does not copy objects between nodes: an object that existed natively on only one node is, after migration, in only that node's LOLOR tables, and a later replicated change to it finds no row on the other nodes. After migrating every node, compare `lolor.digest()` across nodes to confirm they converged, and keep large object activity stopped on every node until the output matches on all of them; the full procedure is in [Migrating in a Cluster That Already Has Several Nodes](using_lolor/migrating.md#migrating-in-a-cluster-that-already-has-several-nodes).
+- Install, update, and remove LOLOR on each node separately. Spock handles
+  these statements differently on each Spock version:
+
+    - With Spock 5, automatic DDL replication (`spock.enable_ddl_replication`)
+      sends `CREATE EXTENSION lolor`, `ALTER EXTENSION lolor UPDATE`, and
+      `DROP EXTENSION lolor` to the other nodes. LOLOR refuses the create and
+      the drop in the apply worker on those nodes, which record the failure
+      in `spock.exception_log`; the node that ran the statement reports
+      success. Turn the setting off in the session that runs these
+      statements.
+    - With Spock 6, these statements stay on the node where you run them.
+

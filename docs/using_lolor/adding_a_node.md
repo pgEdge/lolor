@@ -1,119 +1,27 @@
-# Installing and Configuring lolor
+# Adding a Node to a Cluster That Uses LOLOR
 
-lolor is supported on Postgres versions 16 and later.
-
-lolor ships with pgEdge Distributed Postgres and pgEdge Enterprise Postgres, so
-a pgEdge deployment provides the extension for you. The Control Plane installs
-the lolor package on each node as part of standard cluster setup.
-
-If you manage Postgres yourself, you can compile and install the extension from
-the [source code](https://github.com/pgEdge/lolor), following the same
-guidelines as any other Postgres extension built with PGXS. Make sure that your
-PATH environment variable includes the directory where `pg_config` (under your
-PostgreSQL installation) is located.
-
-```
-export PATH=/opt/pg16/bin:$PATH
-
-# compile
-make USE_PGXS=1
-make USE_PGXS=1 install
-```
-
-lolor must be loaded when the server starts. Add lolor to
-`shared_preload_libraries` in the `postgresql.conf` file, then restart
-PostgreSQL.
-
-If the library isn't preloaded, the following commands will fail:
-
-- CREATE EXTENSION lolor
-- LOAD 'lolor'
-- any call to a lolor function
-
-This does not affect the native pg_catalog.lo_* functions while lolor is not
-installed or is disabled.
-
-!!! hint
-
-    The safeguard that protects large objects when the extension is dropped is
-    an object access hook, which is only in place in every backend when the
-    library is preloaded.
-
-```
-shared_preload_libraries = 'lolor'
-```
-
-After updating the server configuration, connect to your Postgres database as a
-superuser and create the extension. `CREATE EXTENSION lolor` renames the native
-large object functions, so lolor refuses the command while any other client
-session is connected to the database. Use the following command:
-
-```
-CREATE EXTENSION lolor;
-```
-
-## Configuring lolor
-
-You must set the `lolor.node` parameter on each node in your replication
-cluster before using the extension. The value can be from 1 to 15 (0 means
-unset); it is encoded in the four low bits of every large object OID lolor
-generates, so each node must use a different value.
-
-```
-lolor.node = 1
-```
-
-You can also change the `search_path` to pick large object related tables from
-the `lolor` schema:
-
-```
-SET search_path=lolor,"$user",public,pg_catalog
-```
-
-lolor renames any existing methods in `pg_catalog.lo_*` to
-`pg_catalog.lo_*_orig`, and new versions of these methods are introduced. If
-you remove the extension, the renamed `pg_catalog.lo_*_orig` functions are
-restored to their initial names.
-
-When you replicate large objects with Spock, the tables `pg_largeobject`,
-`pg_largeobject_metadata` and `pg_largeobject_description` must belong to your
-replication set. The third table holds the comment of each object that was
-migrated from native storage; without it, a `lo_unlink()` leaves the comment
-behind on the other nodes, and a node that is added or resynchronized later
-does not receive the comments. Connect to the lolor database and add them with
-`spock.repset_add_table`:
-
-```sql
--- 'default' is Spock's built-in replication set; subscriptions consume it automatically.
-SELECT spock.repset_add_table('default', 'lolor.pg_largeobject');
-SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_metadata');
-SELECT spock.repset_add_table('default', 'lolor.pg_largeobject_description');
-```
-
-### Adding a node to a cluster that uses lolor
-
-On the new node, add lolor to `shared_preload_libraries` and give the node its
+On the new node, add LOLOR to `shared_preload_libraries` and give the node its
 own `lolor.node` value, on every Spock version. Then run `CREATE EXTENSION
 lolor` in the database before the node joins the cluster, unless the cluster
-runs a Spock release whose `add_node` refuses a new node with lolor installed,
-such as Spock 5.0; see below. Leave the lolor tables empty; the initial
+runs a Spock release whose `add_node` refuses a new node with LOLOR installed,
+such as Spock 5.0; see below. Leave the LOLOR tables empty; the initial
 synchronization copies the large objects into them.
 
-Upgrade every existing node to lolor 2.0.0 first, as described in
-[Upgrading to 2.0.0](lolor_release_notes.md#upgrading-to-200). lolor 1.2.3
+Upgrade every existing node to LOLOR version 2.0.0 first, as described in
+[Upgrading to LOLOR 2.0.0](../upgrading.md). LOLOR version 1.2.3
 has no `lolor.pg_largeobject_description` table, which the next step adds to
 `default`, and no `lolor.digest()` or `lolor._acl_or_null()`, which the checks
 below use.
 
 `add_node` subscribes the new node to every existing node, with the `default`,
 `default_insert_only` and `ddl_sql` replication sets. On every existing node
-the lolor tables must be in `default`. In another set only, the large objects
+the LOLOR tables must be in `default`. In another set only, the large objects
 of that node do not reach the new node. In `default_insert_only` only, they are
 copied, but a later change or `lo_unlink()` is not replicated. Add the tables
 to `default` on each such node before the join.
 
 Adding the tables to `default` does not replicate the changes made previously
-to the other nodes. A node whose lolor tables were in another set, or in none,
+to the other nodes. A node whose LOLOR tables were in another set, or in none,
 can hold large objects its peers never received, lack objects they hold, or
 hold an older version of an object. `add_node` copies the large objects from
 the source node only; the subscriptions to the other nodes start at the join
@@ -136,7 +44,7 @@ SELECT spock.wait_slot_confirm_lsn(NULL, pg_current_wal_insert_lsn());
 buffers, which `pg_current_wal_lsn()` can miss when `synchronous_commit` is
 off.
 
-`lolor.digest()` reads only lolor storage, so it doesn't show a native large
+`lolor.digest()` reads only LOLOR storage, so it doesn't show a native large
 object, and the join doesn't copy one. First check that no existing node holds
 native large objects; the following query returns 0 on each node when none
 remain:
@@ -146,8 +54,8 @@ SELECT count(*) FROM lolor.native_lo_oids();
 ```
 
 If a node holds any, migrate them as described in
-[Migrating in a cluster that already has several nodes](index.md#migrating-in-a-cluster-that-already-has-several-nodes).
-The migration calls move each node's objects into its own lolor tables only.
+[Migrating in a cluster that already has several nodes](migrating.md#migrating-in-a-cluster-that-already-has-several-nodes).
+The migration calls move each node's objects into its own LOLOR tables only.
 Do the role checks and the content comparison below before you run the
 resynchronization or repair of that procedure, which copies rows between
 nodes.
@@ -192,7 +100,7 @@ such a node; recreate the missing or outdated objects there instead.
 
 This check covers only the roles that the large objects already refer to. Every
 role that can create, own or be granted large objects after the join must also
-have the same OID and name on every node, and keep them: lolor records the
+have the same OID and name on every node, and keep them: LOLOR records the
 role's OID, and on a node where that OID names another role, or none, the
 object belongs to that role, or to none. Compare those roles on every node, the
 new node included, before the join:
@@ -238,7 +146,7 @@ use large objects again once the new node passes the checks after the join.
 
 Do not leave it to the structure synchronization to create the extension. Spock
 replays `CREATE EXTENSION IF NOT EXISTS lolor` on the new node from a restore
-session, while the session that adds the node is still connected, and lolor
+session, while the session that adds the node is still connected, and LOLOR
 refuses:
 
 ```
@@ -248,7 +156,7 @@ ERROR:  cannot create the lolor extension while other sessions are connected to 
 The subscription then fails to initialize and the node is not added. On a node
 that already has the extension the same statement does nothing.
 
-The `add_node` procedure of Spock 5.0 refuses a new node that has lolor
+The `add_node` procedure of Spock 5.0 refuses a new node that has LOLOR
 installed. It stops in Phase 1, before it changes any node, with this error:
 
 ```
@@ -293,8 +201,8 @@ ALTER SYSTEM RESET lolor.allow_other_sessions;
 SELECT pg_reload_conf();
 ```
 
-A Spock release whose `add_node` accepts a new node with lolor installed, as
-long as its lolor tables are empty, instead refuses a new node without lolor
+A Spock release whose `add_node` accepts a new node with LOLOR installed, as
+long as its LOLOR tables are empty, instead refuses a new node without LOLOR
 when the source node has it. It also stops in Phase 1, with an error that ends
 as follows:
 
@@ -307,8 +215,10 @@ join, and leave `lolor.allow_other_sessions` off. Neither error changes any
 node, so if you are not sure which kind of release the cluster runs, run
 `add_node`, follow the steps for the error it reports, and run it again.
 
-After the join, check that the lolor tables are in the `default` set on the new
-node, and add them as shown above if they are not. The other nodes subscribe to
+After the join, check that the LOLOR tables are in the `default` set on the new
+node, and add them as shown in
+[Configuring LOLOR for Replication](../install_configure/index.md#configuring-lolor-for-replication) if they are not.
+The other nodes subscribe to
 the new node with the same three sets, so a table in another set only does not
 replicate its large objects to them:
 

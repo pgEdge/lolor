@@ -1,12 +1,12 @@
-# Using pg_upgrade with lolor
+# Using pg_upgrade with LOLOR
 
 The `pg_upgrade` utility is used for upgrading Postgres versions.
 
-You can use `pg_upgrade` with the `lolor` extension installed provided that you are using lolor version 1.2.2 or later. If you are using an older version of lolor, you will need to upgrade the extension first.
+You can use `pg_upgrade` with the `lolor` extension installed provided that you are using LOLOR version 1.2.2 or later. If you are using an older version of LOLOR, you will need to upgrade the extension first.
 
-Both clusters must list `lolor` in `shared_preload_libraries`; without it the new cluster cannot load lolor's library, so restoring the extension fails.
+Both clusters must list `lolor` in `shared_preload_libraries`; without it the new cluster cannot load LOLOR's library, so restoring the extension fails.
 
-Before running `pg_upgrade`, you must disable `lolor`. After executing `pg_upgrade`, you can enable lolor. From lolor 2.0.0 on, `lolor.disable()` and `lolor.enable()` refuse while any other client session is connected to the database, so disconnect other clients first. Use `psql` or another client to disable lolor:
+Before running `pg_upgrade`, you must disable `lolor`. After executing `pg_upgrade`, you can enable LOLOR. From LOLOR version 2.0.0 on, `lolor.disable()` and `lolor.enable()` refuse while any other client session is connected to the database, so disconnect other clients first. Use `psql` or another client to disable LOLOR:
 
 ```
 db1_17=# SELECT lolor.disable();

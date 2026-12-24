@@ -23,6 +23,7 @@ theme:
     - navigation.tracking
     - navigation.prune
     - navigation.top
+    - navigation.indexes
     - toc.follow
 
   palette:
@@ -49,8 +50,17 @@ copyright: Copyright &copy; 2023 - 2026 pgEdge, Inc
 repo_url: https://github.com/pgEdge/lolor
 
 nav:
-  - lolor Overview: index.md
-  - Building and Installing lolor: install_configure.md
-  - Using lolor: using_lolor.md
-  - Using pg_upgrade with lolor: pg_upgrade_with_lolor.md
-  - lolor Release Notes: lolor_release_notes.md
+  - LOLOR Overview: index.md
+  - Upgrading to LOLOR 2.0.0: upgrading.md
+  - Installing and Configuring LOLOR:
+      - install_configure/index.md
+      - LOLOR Configuration Parameters: install_configure/configuration_parameters.md
+  - Using LOLOR:
+      - using_lolor/index.md
+      - Migrating Large Objects: using_lolor/migrating.md
+      - LOLOR Functions: using_lolor/functions.md
+  - Adding a Node to a Cluster That Uses LOLOR: using_lolor/adding_a_node.md
+  - Using pg_upgrade with LOLOR: pg_upgrade_with_lolor.md
+  - Dropping the Extension: drop_extension.md
+  - LOLOR Release Notes: lolor_release_notes.md
+  - License: LICENSE.md
